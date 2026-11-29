@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Parse-only checks of the demoOTA Yocto configuration (make image-check).
+
+Runs inside `kas shell` (the build environment is set up), parses every
+recipe through bitbake's tinfoil API and builds nothing. Checks:
+
+- the distro and image settings (systemd, RAUC, read-only rootfs, wks)
+- that the files we override (keyring, system.conf, fstab, ...) resolve to
+  meta-demo-ota and not to meta-rauc-raspberrypi
+- that the reference layer's update-bundle (and its development-1 key) is
+  masked
+- that the layer holds no certificate or key except the CA certificate
+  (the image is device-neutral)
+"""
+import os
+import shutil
+import sys
+
+BITBAKE = shutil.which("bitbake")
+if not BITBAKE:
+    sys.exit("bitbake not found: run this inside `kas shell`")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(BITBAKE)), "lib"))
+
+import bb.fetch2  # noqa: E402
+import bb.tinfoil  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAYER = os.path.join(REPO, "yocto", "meta-demo-ota")
+
+# (recipe, file in its SRC_URI) that must come from meta-demo-ota
+OVERRIDES = [
+    ("rauc-conf", "ca.cert.pem"),
+    ("rauc-conf", "system.conf"),
+    ("rauc", "rauc-grow-data-partition.service"),
+    ("base-files", "fstab"),
+    ("udev-extraconf", "raspberrypi-rauc.rules"),
+]
+
+failures = []
+
+
+def check(ok, message):
+    print(("ok    " if ok else "FAIL  ") + message)
+    if not ok:
+        failures.append(message)
+
+
+def local_file(d, name):
+    """Path that bitbake's fetcher resolves file://<name> to for recipe d."""
+    url = "file://" + name
+    return os.path.realpath(bb.fetch2.Fetch([url], d).localpath(url))
+
+
+def in_layer(path):
+    return path.startswith(os.path.realpath(LAYER) + os.sep)
+
+
+def check_no_device_material():
+    found = []
+    for root, _, files in os.walk(LAYER):
+        for f in files:
+            if f.endswith((".pem", ".crt", ".der", ".key", ".p12")):
+                found.append(os.path.relpath(os.path.join(root, f), LAYER))
+    check(found == ["recipes-core/rauc/files/ca.cert.pem"],
+          "only certificate or key in meta-demo-ota is the CA certificate "
+          f"(found: {', '.join(sorted(found)) or 'none'})")
+
+
+with bb.tinfoil.Tinfoil() as tinfoil:
+    tinfoil.prepare(config_only=False, quiet=2)
+    cfg = tinfoil.config_data
+
+    check(cfg.getVar("MACHINE") == "raspberrypi4-64", "MACHINE is raspberrypi4-64")
+    check(cfg.getVar("DISTRO") == "demo-ota", "DISTRO is demo-ota")
+    features = cfg.getVar("DISTRO_FEATURES").split()
+    check("systemd" in features and cfg.getVar("INIT_MANAGER") == "systemd",
+          "distro uses systemd")
+    check("rauc" in features, "distro feature rauc is set")
+    check(cfg.getVar("RPI_USE_U_BOOT") == "1", "boots through U-Boot")
+
+    image = tinfoil.parse_recipe("demo-ota-image")
+    check("read-only-rootfs" in image.getVar("IMAGE_FEATURES").split(),
+          "demo-ota-image has a read-only rootfs")
+    install = image.getVar("IMAGE_INSTALL").split()
+    check("rauc" in install, "demo-ota-image installs rauc")
+    # Resolved like image_types_wic does (WKS_FULL_PATH of a .wks.in file
+    # points to its processed copy in the work directory)
+    wks = os.path.realpath(bb.utils.which(image.getVar("WKS_SEARCH_PATH"),
+                                          image.getVar("WKS_FILE")) or "")
+    check(in_layer(wks), f"wks file comes from meta-demo-ota ({wks})")
+
+    for recipe, name in OVERRIDES:
+        path = local_file(tinfoil.parse_recipe(recipe), name)
+        check(in_layer(path), f"{recipe}: {name} comes from meta-demo-ota ({path})")
+
+    keyring = local_file(tinfoil.parse_recipe("rauc-conf"), "ca.cert.pem")
+    with open(keyring, "rb") as a, open(os.path.join(LAYER, "recipes-core/rauc/files/ca.cert.pem"), "rb") as b:
+        check(a.read() == b.read(), "RAUC keyring is the demoOTA CA certificate")
+
+    try:
+        tinfoil.get_recipe_file("update-bundle")
+        masked = False
+    except bb.providers.NoProvider:
+        masked = True
+    check(masked, "update-bundle of meta-rauc-raspberrypi is masked (not buildable)")
+
+check_no_device_material()
+
+if failures:
+    sys.exit(f"\n{len(failures)} check(s) failed")
+print("\nAll image checks passed (parse only, nothing built).")

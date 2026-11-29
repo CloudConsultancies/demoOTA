@@ -1,0 +1,14 @@
+[Unit]
+Description=Grow the data partition to the end of the SD card
+DefaultDependencies=no
+Before=data.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# No-op once the partition already ends at the end of the card; the file
+# system follows through x-systemd.growfs in /etc/fstab.
+ExecStart=/usr/sbin/parted --script /dev/mmcblk0 resizepart 4 100%%
+
+[Install]
+WantedBy=data.mount

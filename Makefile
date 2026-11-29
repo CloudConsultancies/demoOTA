@@ -185,6 +185,42 @@ signing-key-absent: ## Fail if RAUC_SIGNING_KEY is set (jobs outside the release
 	@[ -z "$$RAUC_SIGNING_KEY" ] || { echo "RAUC_SIGNING_KEY is visible outside the release environment."; exit 1; }
 	@echo "RAUC_SIGNING_KEY is empty here, as expected."
 
+# --- Yocto image (kas) ------------------------------------------------------
+# The image is built only on the EC2 builder (#20), which sets the work,
+# download and sstate directories (the caches synced from S3). Upstream
+# versions: yocto/kas/demo-ota.yml + demo-ota.lock.yml. See yocto/README.md.
+KAS_FILE      := yocto/kas/demo-ota.yml
+KAS_VERSION   := 5.5
+KAS_IMAGE     := ghcr.io/siemens/kas/kas:$(KAS_VERSION)
+# Local kas runs (image-check, kas-lock): kas container, git-ignored dirs.
+# Shallow clones (latest commit only): a full poky clone is several hundred
+# MB. The container starts as root and switches to the builder user.
+KAS_LOCAL_DIR := build/kas
+KAS_CONTAINER  = docker run --rm --user root -v $(CURDIR):/repo -w /repo \
+  -e USER_ID=$$(id -u) -e GROUP_ID=$$(id -g) -e KAS_CLONE_DEPTH=1 \
+  -e KAS_WORK_DIR=/repo/$(KAS_LOCAL_DIR) \
+  -e DL_DIR=/repo/$(KAS_LOCAL_DIR)/downloads \
+  -e SSTATE_DIR=/repo/$(KAS_LOCAL_DIR)/sstate-cache \
+  $(KAS_IMAGE)
+
+.PHONY: image
+image: ## Build the image with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE_DIR set)
+	@for v in KAS_WORK_DIR DL_DIR SSTATE_DIR; do \
+	  [ -n "$${!v}" ] || { echo "Set $$v: the image is built on the builder (#20), not here."; exit 1; }; \
+	done
+	kas build $(KAS_FILE)
+
+# Parses every recipe and checks the configuration; builds nothing
+.PHONY: image-check
+image-check: ## Parse-only check of the Yocto configuration (kas container, no build)
+	mkdir -p $(KAS_LOCAL_DIR)
+	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image >/dev/null && python3 /repo/scripts/image-check.py'
+
+.PHONY: kas-lock
+kas-lock: ## Bump the upstream pins to the branch heads (demo-ota.lock.yml)
+	mkdir -p $(KAS_LOCAL_DIR)
+	$(KAS_CONTAINER) lock --update $(KAS_FILE)
+
 # --- Checks (no cloud access) ----------------------------------------------
 # Own data directory (.terraform-check, git-ignored): a stack already
 # initialised with the S3 backend would otherwise need credentials.
