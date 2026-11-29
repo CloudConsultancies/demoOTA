@@ -77,7 +77,7 @@ PLAN_SUMMARY       = $(INFRA_DIR)/plan-summary.md
 COST_SUMMARY       = $(INFRA_DIR)/cost-summary.md
 
 .PHONY: infra-init
-infra-init: ## terraform init of STACK (default: storage) with the S3 backend
+infra-init: ## terraform init of STACK (storage, build; default: storage) with the S3 backend
 	$(INFRA_TF) init -input=false -backend-config="bucket=$(AWS_TFSTATE_BUCKET)"
 
 # Saves the plan (tfplan, git-ignored) and a Markdown summary of it
@@ -221,11 +221,27 @@ kas-lock: ## Bump the upstream pins to the branch heads (demo-ota.lock.yml)
 	mkdir -p $(KAS_LOCAL_DIR)
 	$(KAS_CONTAINER) lock --update $(KAS_FILE)
 
+# --- Build host (infra/build) ------------------------------------------------
+# Ephemeral spot builders, two kinds: main (cache read/write) and branch
+# (cache read only). See infra/build/README.md.
+BUILD_KIND ?=
+
+# Teardown: CI runs it at the end of every build with its kind's role.
+# Without BUILD_KIND it stops both kinds (a human, AWS_PROFILE=demo-k8s).
+.PHONY: build-host-down
+build-host-down: ## Terminate every running builder of BUILD_KIND (main|branch; empty: both)
+	scripts/build-host-down.sh $(BUILD_KIND)
+
+# Locally, a human: AWS_PROFILE=demo-k8s make infra-plan STACK=build first
+.PHONY: infra-validate
+infra-validate: ## Check the IAM policies of STACK's saved plan with IAM Access Analyzer (read-only)
+	scripts/validate-iam-policies.sh $(INFRA_DIR) tfplan
+
 # --- Checks (no cloud access) ----------------------------------------------
 # Own data directory (.terraform-check, git-ignored): a stack already
 # initialised with the S3 backend would otherwise need credentials.
 
-TF_STACKS := $(BOOTSTRAP_DIR) infra/storage
+TF_STACKS := $(BOOTSTRAP_DIR) infra/storage infra/build
 
 .PHONY: tf-check
 tf-check: ## terraform fmt and validate of every stack (offline)

@@ -1,0 +1,50 @@
+#!/bin/bash
+# Launcher of the demoOTA Yocto builder (${build_kind} builds). It is fixed
+# in the launch template (infra/build); make build-remote never overrides
+# it, so the time limit always applies.
+#
+#   1. hard time limit: power off (= terminate) after ${max_build_minutes} min
+#   2. read the build parameters from the instance tags (IMDSv2)
+#   3. fetch scripts/build-host.sh at that commit (public repo, HTTPS) and run it
+#   4. power off when it ends, whatever the outcome
+#
+# Output goes to the console (ec2:GetConsoleOutput) and to
+# /var/log/cloud-init-output.log; build-host.sh uploads the build log.
+set -uo pipefail
+
+shutdown -h +${max_build_minutes} "demoOTA builder: time limit reached"
+trap 'shutdown -h now "demoOTA builder: finished"' EXIT
+
+imds() {
+  local token
+  token=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token \
+    -H "X-aws-ec2-metadata-token-ttl-seconds: 300") || return 1
+  curl -fsS -H "X-aws-ec2-metadata-token: $token" \
+    "http://169.254.169.254/latest/meta-data/$1"
+}
+
+commit=$(imds tags/instance/BuildCommit) || commit=""
+kind=$(imds tags/instance/BuildKind) || kind=""
+
+if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
+  echo "demoOTA builder: tag BuildCommit is not a full commit SHA: '$commit'" >&2
+  exit 1
+fi
+if [[ $kind != "${build_kind}" ]]; then
+  echo "demoOTA builder: tag BuildKind '$kind' does not match this template (${build_kind})" >&2
+  exit 1
+fi
+
+script=/run/demo-ota-build-host.sh
+if ! curl -fsSL --retry 3 -o "$script" \
+  "https://raw.githubusercontent.com/${repository}/$commit/scripts/build-host.sh"; then
+  echo "demoOTA builder: no scripts/build-host.sh at $commit" >&2
+  exit 1
+fi
+
+export BUILD_COMMIT=$commit BUILD_KIND=$kind \
+  CACHE_BUCKET=${cache_bucket} ARTIFACTS_BUCKET=${artifacts_bucket} \
+  OUTPUTS_PREFIX=${outputs_prefix} REPOSITORY=${repository}
+echo "demoOTA builder: ${build_kind} build of $commit"
+bash "$script"
+echo "demoOTA builder: build-host.sh exited with $?"
