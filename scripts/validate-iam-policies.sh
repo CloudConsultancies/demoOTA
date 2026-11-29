@@ -13,18 +13,21 @@ dir=${1:?terraform directory}
 plan=${2:?plan file}
 region=${AWS_REGION:-eu-north-1}
 
-[[ -f "$dir/$plan" ]] || { echo "No saved plan $dir/$plan: run make bootstrap-plan first." >&2; exit 1; }
+[[ -f "$dir/$plan" ]] || { echo "No saved plan $dir/$plan: run make bootstrap-plan (or infra-plan) first." >&2; exit 1; }
 
 plan_json=$(terraform -chdir="$dir" show -json "$plan")
 
-# address|attribute|policy type|resource type (for resource policies)
-checks=(
-  "aws_iam_role_policy.plan|policy|IDENTITY_POLICY|"
-  "aws_iam_role_policy.apply|policy|IDENTITY_POLICY|"
-  "aws_iam_policy.boundary|policy|IDENTITY_POLICY|"
-  "aws_iam_role.plan|assume_role_policy|RESOURCE_POLICY|AWS::IAM::AssumeRolePolicyDocument"
-  "aws_iam_role.apply|assume_role_policy|RESOURCE_POLICY|AWS::IAM::AssumeRolePolicyDocument"
-)
+# Every IAM policy in the plan: address|attribute|policy type|resource type
+# (resource policies only). Resources the plan deletes are skipped.
+mapfile -t checks < <(jq -r '
+  .resource_changes[]
+  | select(.change.actions != ["delete"])
+  | if .type == "aws_iam_role" then
+      "\(.address)|assume_role_policy|RESOURCE_POLICY|AWS::IAM::AssumeRolePolicyDocument"
+    elif .type == "aws_iam_role_policy" or .type == "aws_iam_policy" then
+      "\(.address)|policy|IDENTITY_POLICY|"
+    else empty end' <<<"$plan_json")
+[[ ${#checks[@]} -gt 0 ]] || { echo "No IAM policies in $dir/$plan." >&2; exit 1; }
 
 # IAM rejects some resource ARNs on create (MalformedPolicyDocument) that
 # Access Analyzer accepts, so these rules are checked here first:

@@ -3,6 +3,7 @@
 #
 #   demo-ota-plan   any branch of this repository, read-only
 #   demo-ota-apply  main of this repository only, demoOTA resources only
+#   demo-ota-build, demo-ota-build-branch: start Yocto builders (build.tf)
 #
 # Trust is bound to the numeric owner and repository IDs. This repository
 # uses GitHub's immutable OIDC subjects:
@@ -52,6 +53,10 @@ locals {
       "arn:aws:budgets::${local.account_id}:budget/${var.name_prefix}-*",
     ],
   )
+
+  # Public parameters published by AWS (no account in the ARN), e.g.
+  # Canonical's Ubuntu AMI IDs that infra/build reads
+  aws_public_parameters = "arn:aws:ssm:${var.region}::parameter/aws/service/*"
 
   # Services without a region (their requests count as us-east-1)
   global_actions = [
@@ -140,7 +145,8 @@ data "aws_iam_policy_document" "deny_foreign_data" {
       "dynamodb:Query",
       "dynamodb:Scan",
     ]
-    not_resources = local.demo_resource_arns
+    # AWS's public parameters (AMI IDs and the like) hold no project data
+    not_resources = concat(local.demo_resource_arns, [local.aws_public_parameters])
   }
 }
 
@@ -246,6 +252,14 @@ data "aws_iam_policy_document" "demo_scope" {
     not_resources = concat(local.demo_bucket_arns, local.demo_resource_arns)
   }
 
+  # A security group is created in a VPC, and the default VPC carries no
+  # Project tag. The new group itself needs the Project tag (above).
+  statement {
+    sid       = "CreateSecurityGroupInVpc"
+    actions   = ["ec2:CreateSecurityGroup"]
+    resources = ["arn:aws:ec2:${var.region}:${local.account_id}:vpc/*"]
+  }
+
   # EC2 resources have IDs, not names: only tag-on-create (ec2:CreateAction
   # set) or resources that already are demoOTA's
   statement {
@@ -272,13 +286,13 @@ data "aws_iam_policy_document" "demo_scope" {
     not_actions = [
       "iam:Get*", "iam:List*", "budgets:ViewBudget", "budgets:Describe*",
     ]
-    resources = [
+    resources = concat([
       local.plan_role_arn,
       local.apply_role_arn,
       local.boundary_arn,
       local.budget_arn,
       local.github_oidc_provider_arn,
-    ]
+    ], local.build_role_arns)
   }
 
   statement {

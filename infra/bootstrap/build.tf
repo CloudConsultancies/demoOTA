@@ -1,0 +1,263 @@
+# ---------------------------------------------------------------------------
+# Build roles: GitHub Actions starts an ephemeral spot EC2 builder (#19).
+#
+#   demo-ota-build         main only           main builds (cache read/write)
+#   demo-ota-build-branch  issue/* branches    branch builds (cache read only)
+#
+# Each role may only:
+# - launch spot instances of the allowed types from its own launch
+#   template (tagged BuildKind=<kind> by infra/build), with its own host
+#   instance profile, in the default VPC, from a Canonical AMI;
+# - terminate (and read the console of) its own kind's instances;
+# - read the build's outputs and log under its prefix in the artifacts
+#   bucket.
+# The role itself never touches the cache: only the host does, through
+# its instance profile (infra/build), so the read-only cache of branch
+# builds is enforced on the host's credentials.
+# Workflows from forks get a pull request subject (ref:refs/pull/N/merge),
+# which neither role trusts.
+# ---------------------------------------------------------------------------
+locals {
+  build_kinds = {
+    main = {
+      role_name = "${var.name_prefix}-build"
+      sub_test  = "StringEquals"
+      sub       = "${local.sub_prefix}:ref:refs/heads/main"
+      prefix    = "builds"
+      host_role = "${var.name_prefix}-build-host"
+    }
+    branch = {
+      role_name = "${var.name_prefix}-build-branch"
+      sub_test  = "StringLike"
+      sub       = "${local.sub_prefix}:ref:refs/heads/issue/*"
+      prefix    = "branches"
+      host_role = "${var.name_prefix}-build-host-branch"
+    }
+  }
+
+  build_role_arns = [
+    for k in local.build_kinds : "arn:aws:iam::${local.account_id}:role/${k.role_name}"
+  ]
+
+  # Owned by infra/storage; the name follows its convention
+  artifacts_bucket_arn = "arn:aws:s3:::${var.name_prefix}-artifacts-${local.account_id}"
+
+  ec2_arn = "arn:aws:ec2:${var.region}:${local.account_id}"
+
+  # Account-wide; EC2 needs it for spot requests. Created by EC2 on first
+  # use, never managed (or deleted) by Terraform.
+  spot_service_linked_role_arn = "arn:aws:iam::${local.account_id}:role/aws-service-role/spot.amazonaws.com/AWSServiceRoleForEC2Spot"
+}
+
+data "aws_iam_policy_document" "trust_build" {
+  for_each = local.build_kinds
+
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [local.github_oidc_provider_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${local.github_oidc_host}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = each.value.sub_test
+      variable = "${local.github_oidc_host}:sub"
+      values   = [each.value.sub]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "build" {
+  for_each = local.build_kinds
+
+  # The launch template of this kind only (infra/build tags it). Its ID
+  # is not known here, so the tag identifies it.
+  statement {
+    sid       = "RunFromOwnLaunchTemplate"
+    actions   = ["ec2:RunInstances"]
+    resources = ["${local.ec2_arn}:launch-template/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/BuildKind"
+      values   = [each.key]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = [var.project_tag]
+    }
+  }
+
+  # The instance: spot, an allowed type, this kind's instance profile, and
+  # the tags in the request (make build-remote passes them explicitly)
+  statement {
+    sid       = "RunSpotBuilder"
+    actions   = ["ec2:RunInstances"]
+    resources = ["${local.ec2_arn}:instance/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:InstanceType"
+      values   = var.build_instance_types
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:InstanceMarketType"
+      values   = ["spot"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "ec2:InstanceProfile"
+      values   = ["arn:aws:iam::${local.account_id}:instance-profile/${each.value.host_role}"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Project"
+      values   = [var.project_tag]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/BuildKind"
+      values   = [each.key]
+    }
+  }
+
+  # What RunInstances creates or uses alongside the instance. A subnet of
+  # another VPC fails, because the security group is in the default VPC.
+  statement {
+    sid     = "RunInstancesResources"
+    actions = ["ec2:RunInstances"]
+    resources = [
+      "${local.ec2_arn}:volume/*",
+      "${local.ec2_arn}:network-interface/*",
+      "${local.ec2_arn}:spot-instances-request/*",
+      "${local.ec2_arn}:subnet/*",
+    ]
+  }
+
+  statement {
+    sid       = "RunWithOwnSecurityGroup"
+    actions   = ["ec2:RunInstances"]
+    resources = ["${local.ec2_arn}:security-group/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = [var.project_tag]
+    }
+  }
+
+  # Public images have no account in their ARN
+  statement {
+    sid       = "RunFromCanonicalImage"
+    actions   = ["ec2:RunInstances"]
+    resources = ["arn:aws:ec2:${var.region}::image/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:Owner"
+      values   = [var.ubuntu_ami_owner]
+    }
+  }
+
+  statement {
+    sid     = "TagOnLaunch"
+    actions = ["ec2:CreateTags"]
+    resources = [
+      "${local.ec2_arn}:instance/*",
+      "${local.ec2_arn}:volume/*",
+      "${local.ec2_arn}:network-interface/*",
+      "${local.ec2_arn}:spot-instances-request/*",
+    ]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:CreateAction"
+      values   = ["RunInstances"]
+    }
+  }
+
+  statement {
+    sid       = "PassOwnHostRole"
+    actions   = ["iam:PassRole"]
+    resources = ["arn:aws:iam::${local.account_id}:role/${each.value.host_role}"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ec2.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "SpotServiceLinkedRole"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = [local.spot_service_linked_role_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["spot.amazonaws.com"]
+    }
+  }
+
+  # Teardown (make build-host-down) and launcher errors (console output)
+  statement {
+    sid       = "ManageOwnBuilders"
+    actions   = ["ec2:TerminateInstances", "ec2:GetConsoleOutput"]
+    resources = ["${local.ec2_arn}:instance/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/BuildKind"
+      values   = [each.key]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = [var.project_tag]
+    }
+  }
+
+  # Describe actions have no resource-level permissions
+  statement {
+    sid       = "Describe"
+    actions   = ["ec2:Describe*"]
+    resources = ["*"]
+  }
+
+  # The build's outputs and log (written by the host)
+  statement {
+    sid       = "ListOwnOutputs"
+    actions   = ["s3:ListBucket"]
+    resources = [local.artifacts_bucket_arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${each.value.prefix}/*"]
+    }
+  }
+
+  statement {
+    sid       = "ReadOwnOutputs"
+    actions   = ["s3:GetObject"]
+    resources = ["${local.artifacts_bucket_arn}/${each.value.prefix}/*"]
+  }
+}
+
+resource "aws_iam_role" "build" {
+  for_each = local.build_kinds
+
+  name               = each.value.role_name
+  description        = "GitHub Actions, ${each.key == "main" ? "main" : "issue/* branches"} of ${var.github_owner}/${var.github_repository}: starts ${each.key} Yocto builders"
+  assume_role_policy = data.aws_iam_policy_document.trust_build[each.key].json
+  # A cold build takes ~4 h; GitHub stops a job after 6 h
+  max_session_duration = 21600
+
+  depends_on = [aws_iam_openid_connect_provider.github]
+}
+
+resource "aws_iam_role_policy" "build" {
+  for_each = local.build_kinds
+
+  name   = "${each.value.role_name}-scope"
+  role   = aws_iam_role.build[each.key].id
+  policy = data.aws_iam_policy_document.build[each.key].json
+}

@@ -17,6 +17,7 @@ projects apart.
 | S3 bucket `demo-ota-tfstate-<account ID>` | Terraform state of this stack (`bootstrap/`) and of later demoOTA stacks. Versioned (old versions expire after 90 days), SSE-S3 encrypted, public access blocked, ACLs off, TLS only. Locking with S3 lock files (`use_lockfile`), no DynamoDB table. `prevent_destroy`. |
 | IAM role `demo-ota-plan` | Any branch, pull request or environment of **this repository**. AWS `ReadOnlyAccess`, minus data in other projects: object reads outside `demo-ota-*` buckets, parameters, secrets, log events and DynamoDB items are denied. Its only write is the state lock file (`*.tflock`). |
 | IAM role `demo-ota-apply` | **`main` of this repository only.** `ReadOnlyAccess` (with the same data denies), plus write access to demoOTA resources only (see [Apply role scope](#apply-role-scope)). |
+| IAM roles `demo-ota-build`, `demo-ota-build-branch` | **`main`** and **`issue/*` branches** of this repository: start, and tear down, the Yocto builder of their kind ([build.tf](build.tf), see [infra/build](../build/README.md#roles-in-the-bootstrap)). Spot only, allowed instance types, their own launch template and instance profile, their own `BuildKind` instances, read access to their own outputs prefix. No cache access. 6 h sessions. |
 | IAM policy `demo-ota-boundary` | Permissions boundary that every role created by demoOTA stacks must carry. Such a role never gets more than the apply role. |
 | AWS Budget `demo-ota-monthly` | $10/month (`budget_limit_usd`) on costs tagged `Project=demoOTA`. Emails at 50 %, 80 % and 100 % of the **forecast**. Shows **$0** until `Project` is an active cost allocation tag, which it can't be on the current Free plan setup (see [Cost allocation tag `Project`](#cost-allocation-tag-project)). Kept on purpose: it costs nothing and starts working once the tag is active. |
 | GitHub OIDC provider | Shared with demoKubernetesCluster: created here or referenced, see below. |
@@ -37,9 +38,11 @@ You can check it with
 `gh api repos/CloudConsultancies/demoOTA/actions/oidc/customization/sub`.
 
 - `demo-ota-plan` accepts `repo:CloudConsultancies@255329107/demoOTA@1472192666:*`.
-- `demo-ota-apply` accepts exactly `...:ref:refs/heads/main`. A job that
-  uses a GitHub environment gets an `...:environment:<name>` subject and
-  is refused as well.
+- `demo-ota-apply` and `demo-ota-build` accept exactly
+  `...:ref:refs/heads/main`. A job that uses a GitHub environment gets
+  an `...:environment:<name>` subject and is refused as well.
+- `demo-ota-build-branch` accepts `...:ref:refs/heads/issue/*`. Pull
+  requests (`...:ref:refs/pull/N/merge`, also from forks) are refused.
 
 A repository recreated under the same name gets a new ID and is
 refused. If the immutable-subject setting is turned off, both roles
@@ -56,11 +59,14 @@ creates) may:
   or `...:demo-ota-*` (IAM roles, log groups, topics, ...);
 - do anything on resources **tagged `Project=demoOTA`** (EC2 instances,
   KMS keys, and other resources that have IDs, not names);
-- **create** resources only with the tag `Project=demoOTA` in the request.
+- **create** resources only with the tag `Project=demoOTA` in the request;
+- create a security group in a VPC (`ec2:CreateSecurityGroup` on
+  `vpc/*`: the default VPC has no `Project` tag; the group itself needs
+  it).
 
 It may not:
 
-- change the bootstrap itself: the two roles, the boundary policy, the
+- change the bootstrap itself: the plan, apply and build roles, the boundary policy, the
   budget, the OIDC provider, the state bucket's settings, or the
   `bootstrap/` state (which it cannot read either);
 - create a role without the `demo-ota-boundary` boundary, or remove the
@@ -76,9 +82,12 @@ It may not:
 - act in any region other than `eu-north-1` (global services such as IAM,
   STS and Budgets excepted).
 
-Later stacks need more than this in some places, for example running an
-EC2 instance from a public AMI in the default VPC. They add that here,
-in the bootstrap, so the scope stays reviewable in one place.
+Later stacks need more than this in some places. They add that here,
+in the bootstrap, so the scope stays reviewable in one place. So far:
+the security group in the default VPC (infra/build), and reading AWS's
+public SSM parameters (`arn:aws:ssm:eu-north-1::parameter/aws/service/*`,
+Canonical's AMI IDs), which the data deny below exempts for the plan
+and apply roles.
 
 Known gap: an **untagged** resource of another project in a service that
 has no names in its ARNs and is not covered by the tag denies (for
@@ -160,8 +169,8 @@ again.
 In any checkout: `make bootstrap-init` (once per checkout), then
 `make bootstrap-plan`, `make bootstrap-validate` and `make bootstrap-apply`.
 
-`bootstrap-validate` checks the planned role, boundary and trust
-policies. `terraform validate` only checks the HCL; IAM's rules for
+`bootstrap-validate` checks every role, inline, boundary and trust
+policy in the plan. `terraform validate` only checks the HCL; IAM's rules for
 policies are checked only by IAM, so run it whenever a policy changes.
 
 1. An offline check of the resource ARNs, for rules that IAM enforces
@@ -217,6 +226,8 @@ Actions → Variables*. Show the values with `make bootstrap-outputs`.
 | `AWS_APPLY_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-apply` |
 | `AWS_TFSTATE_BUCKET` | `demo-ota-tfstate-<acct>` |
 | `AWS_BOUNDARY_POLICY` | `arn:aws:iam::<acct>:policy/demo-ota-boundary` |
+| `AWS_BUILD_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-build` |
+| `AWS_BUILD_BRANCH_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-build-branch` |
 
 ## Cost allocation tag `Project`
 
