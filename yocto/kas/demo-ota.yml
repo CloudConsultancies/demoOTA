@@ -1,0 +1,48 @@
+# kas configuration of the demoOTA image for the Raspberry Pi 4.
+#
+# This file and its lock file demo-ota.lock.yml (exact commits, read by
+# kas automatically) are the only place where upstream versions are set.
+# kas clones the repos below into KAS_WORK_DIR; none of them is committed.
+# Bump the pins with `make kas-lock` (see yocto/README.md).
+
+header:
+  version: 18
+
+machine: raspberrypi4-64
+distro: demo-ota
+target: demo-ota-image
+
+repos:
+  # This repository (no url: the repo that holds this file)
+  demoOTA:
+    layers:
+      yocto/meta-demo-ota:
+
+  poky:
+    url: https://github.com/yoctoproject/poky.git
+    branch: scarthgap
+    layers:
+      meta:
+      meta-poky:
+
+  meta-raspberrypi:
+    url: https://git.yoctoproject.org/meta-raspberrypi
+    branch: scarthgap
+
+  meta-rauc:
+    url: https://github.com/rauc/meta-rauc.git
+    branch: scarthgap
+
+  # Reference RAUC integration for the Pi: U-Boot slot selection, kernel
+  # config, udev rules. Only this layer of meta-rauc-community.
+  meta-rauc-community:
+    url: https://github.com/rauc/meta-rauc-community.git
+    branch: scarthgap
+    layers:
+      meta-rauc-raspberrypi:
+
+  # meta-rauc-raspberrypi has LAYERDEPENDS on lts-u-boot-mixin (U-Boot
+  # 2025.04), also for the Pi 4.
+  meta-lts-mixins:
+    url: https://git.yoctoproject.org/meta-lts-mixins
+    branch: scarthgap/u-boot
