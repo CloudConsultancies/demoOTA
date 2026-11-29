@@ -1,0 +1,19 @@
+SUMMARY = "demoOTA image for the Raspberry Pi 4: A/B rootfs updated by RAUC"
+LICENSE = "MIT"
+
+inherit core-image
+
+# The root file system is never written at run time; persistent state goes
+# to the data partition (/data).
+IMAGE_FEATURES += "read-only-rootfs"
+
+IMAGE_INSTALL:append = " rauc"
+
+# The kernel lives in each rootfs slot (/boot), not in the boot partition,
+# so an update replaces kernel and rootfs together.
+IMAGE_INSTALL:append = " kernel-image kernel-modules"
+RPI_EXTRA_IMAGE_BOOT_FILES:remove = "${KERNEL_IMAGETYPE}"
+
+# ext4: the slot image for the RAUC bundle (#21); wic: the SD card image
+IMAGE_FSTYPES = "ext4 wic.bz2 wic.bmap"
+WKS_FILE = "demo-ota-sdimage.wks.in"

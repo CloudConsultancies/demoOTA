@@ -1,0 +1,12 @@
+# demoOTA SD card layout (msdos, 4 primary partitions):
+#   p1 boot    vfat, firmware, U-Boot, boot.scr, uboot.env
+#   p2 rootfs A, p3 rootfs B: read-only ext4, fixed size so that later,
+#      larger images still fit into the other slot
+#   p4 data    ext4, persistent; grows to fill the card on first boot
+# /boot and /data are mounted by the fstab in the rootfs (base-files), and
+# wic must not add them (--no-fstab-update): a RAUC update writes the ext4
+# slot image, not this wic image.
+part /boot --source bootimg-partition --ondisk mmcblk0 --fstype=vfat --label boot --active --align 4096 --size 100 --no-fstab-update
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label rootfs_A --align 4096 --fixed-size 1024M
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label rootfs_B --align 4096 --fixed-size 1024M
+part /data --ondisk mmcblk0 --fstype=ext4 --label data --align 4096 --size 256M --no-fstab-update
