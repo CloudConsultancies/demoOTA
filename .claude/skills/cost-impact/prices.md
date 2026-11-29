@@ -31,6 +31,7 @@ Sources:
 | IoT Device Shadow / Registry operations | $1.25 per million | per operation | API `AWSIoT` | 2026-11-27 |
 | IoT Jobs (remote action) | $0.003 per job execution (first 250,000/month) | per request | API `IoTDeviceManagement` | 2026-11-27 |
 | EC2 c6i.4xlarge (16 vCPU, 32 GiB) | ~$0.68/h on-demand; spot usually ~$0.25-0.35/h | on-demand / spot, per second | Unverified | - |
+| EC2 spot, eu-north-1: c6i.4xlarge / c7i.4xlarge (16 vCPU) | $0.14-0.17/h (zones a, b, c); 2xlarge $0.08-0.11/h | spot, per second | `describe-spot-price-history` (eu-north-1) | 2026-11-29 |
 | EC2 t3.medium (small host, e.g. hawkBit) | ~$0.042/h on-demand | on-demand, per second | Unverified | - |
 | EBS gp3 volume | ~$0.08 per GB-month | storage, billed while it exists | Unverified | - |
 | NAT gateway | ~$0.045/h (~$33/month) + $0.045 per GB processed | per hour, always on | Unverified | - |

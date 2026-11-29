@@ -86,6 +86,23 @@ variable "create_github_oidc_provider" {
   default     = true
 }
 
+variable "build_instance_types" {
+  description = <<-EOT
+    Instance types the build roles may launch (spot). One size (16 vCPUs),
+    several families for spot capacity; all offered in eu-north-1. The
+    account's spot vCPU quota (L-34B43A08) must allow 16 vCPUs.
+    infra/build's default type must be one of them.
+  EOT
+  type        = list(string)
+  default     = ["c6i.4xlarge", "c7i.4xlarge", "c7a.4xlarge"]
+}
+
+variable "ubuntu_ami_owner" {
+  description = "AWS account of Canonical, owner of the Ubuntu AMIs the builders boot from"
+  type        = string
+  default     = "099720109477"
+}
+
 variable "budget_limit_usd" {
   description = "Monthly budget for costs tagged Project=demoOTA, in USD"
   type        = number

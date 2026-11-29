@@ -11,7 +11,7 @@ State: `s3://demo-ota-tfstate-<account ID>/storage/terraform.tfstate`.
 
 | Bucket | Holds | Versioning | Lifecycle | Destroy |
 |---|---|---|---|---|
-| `demo-ota-artifacts-<account ID>` | RAUC bundles, SBOMs, CVE reports | on | old versions expire after 7 days (`artifacts_noncurrent_days`) | `prevent_destroy`, kept |
+| `demo-ota-artifacts-<account ID>` | RAUC bundles, SBOMs, CVE reports; outputs of branch builds under `branches/` ([build](../build/README.md)) | on | old versions expire after 7 days (`artifacts_noncurrent_days`); `branches/` objects expire after 7 days (`branch_outputs_days`), so a branch build is gone after 14 days at most | `prevent_destroy`, kept |
 | `demo-ota-cache-<account ID>` | Yocto downloads and sstate | off | objects expire 30 days after creation (`cache_expiration_days`) | `force_destroy`, `make storage-destroy-cache` |
 | `demo-ota-records-<account ID>` | rollout audit log, per-device update results | on | none: kept long-term | `prevent_destroy`, kept |
 

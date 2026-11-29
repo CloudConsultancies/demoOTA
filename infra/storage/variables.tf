@@ -31,3 +31,9 @@ variable "artifacts_noncurrent_days" {
   type        = number
   default     = 7
 }
+
+variable "branch_outputs_days" {
+  description = "Days after which outputs of branch builds (artifacts bucket, branches/) expire"
+  type        = number
+  default     = 7
+}

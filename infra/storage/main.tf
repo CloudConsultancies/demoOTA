@@ -2,6 +2,7 @@
 # Storage of demoOTA: three private buckets with different lifetimes.
 #
 #   artifacts  RAUC bundles, SBOMs, CVE reports  versioned, kept
+#              (branch builds under branches/ expire)
 #   cache      Yocto downloads and sstate        expires, destroyable
 #   records    audit log, per-device results     versioned, kept long-term
 #
@@ -58,6 +59,21 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
     }
     abort_incomplete_multipart_upload {
       days_after_initiation = 1
+    }
+  }
+
+  # Branch builds (infra/build): untested, unsigned outputs of issue
+  # branches. Expiry leaves a delete marker; the version behind it goes
+  # after artifacts_noncurrent_days (rule above).
+  rule {
+    id     = "expire-branch-builds"
+    status = "Enabled"
+    filter {
+      prefix = "branches/"
+    }
+
+    expiration {
+      days = var.branch_outputs_days
     }
   }
 

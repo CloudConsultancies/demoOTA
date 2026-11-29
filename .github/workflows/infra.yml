@@ -1,7 +1,8 @@
 name: Infra
 
 # Terraform stacks under infra/ (except the bootstrap, which a human
-# applies). All logic is in make targets.
+# applies): storage and build, one matrix job per stack. All logic is in
+# make targets.
 #   pull request: fmt, validate and plan with demo-ota-plan; the plan
 #                 summary and its cost estimate (Infracost, skipped
 #                 without the INFRACOST_API_KEY secret) are posted to
@@ -40,9 +41,13 @@ env:
 
 jobs:
   plan:
-    name: Plan (storage)
+    name: Plan (${{ matrix.stack }})
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [storage, build]
     permissions:
       id-token: write
       contents: read
@@ -58,11 +63,11 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - run: make infra-plan STACK=storage
+      - run: make infra-plan STACK=${{ matrix.stack }}
       - name: Post the plan summary to the pull request
         env:
           GH_TOKEN: ${{ github.token }}
-        run: make infra-plan-comment STACK=storage PR=${{ github.event.pull_request.number }}
+        run: make infra-plan-comment STACK=${{ matrix.stack }} PR=${{ github.event.pull_request.number }}
       # v0.10: scripts/cost-estimate.sh uses diff --path and output,
       # which v2 (a different CLI) does not have
       - uses: infracost/actions/setup@v3
@@ -71,16 +76,21 @@ jobs:
       - name: Estimate the cost of the plan
         env:
           INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
-        run: make cost-estimate STACK=storage
+        run: make cost-estimate STACK=${{ matrix.stack }}
       - name: Post the cost estimate to the pull request
         env:
           GH_TOKEN: ${{ github.token }}
-        run: make cost-estimate-comment STACK=storage PR=${{ github.event.pull_request.number }}
+        run: make cost-estimate-comment STACK=${{ matrix.stack }} PR=${{ github.event.pull_request.number }}
 
   apply:
-    name: Apply (storage)
+    name: Apply (${{ matrix.stack }})
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # One stack after the other, in this order; a failed one stops the rest
+    strategy:
+      max-parallel: 1
+      matrix:
+        stack: [storage, build]
     permissions:
       id-token: write
       contents: read
@@ -95,5 +105,5 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - run: make infra-plan STACK=storage
-      - run: make infra-apply STACK=storage
+      - run: make infra-plan STACK=${{ matrix.stack }}
+      - run: make infra-apply STACK=${{ matrix.stack }}

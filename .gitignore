@@ -11,8 +11,8 @@ tfplan
 *_override.tf
 # Plan summary for the pull request comment (make infra-plan)
 plan-summary.md
-# Local build output (dummy bundle, test runs)
-build/
+# Local build output at the repo root (dummy bundle, kas runs); not infra/build
+/build/
 # Cost estimate (make cost-estimate): plan JSON, Infracost output, PR comment
 .infracost/
 cost-summary.md
