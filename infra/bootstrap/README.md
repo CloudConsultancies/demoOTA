@@ -18,7 +18,7 @@ projects apart.
 | IAM role `demo-ota-plan` | Any branch, pull request or environment of **this repository**. AWS `ReadOnlyAccess`, minus data in other projects: object reads outside `demo-ota-*` buckets, parameters, secrets, log events and DynamoDB items are denied. Its only write is the state lock file (`*.tflock`). |
 | IAM role `demo-ota-apply` | **`main` of this repository only.** `ReadOnlyAccess` (with the same data denies), plus write access to demoOTA resources only (see [Apply role scope](#apply-role-scope)). |
 | IAM policy `demo-ota-boundary` | Permissions boundary that every role created by demoOTA stacks must carry. Such a role never gets more than the apply role. |
-| AWS Budget `demo-ota-monthly` | $10/month (`budget_limit_usd`) on costs tagged `Project=demoOTA`. Emails at 50 %, 80 % and 100 % of the **forecast**. |
+| AWS Budget `demo-ota-monthly` | $10/month (`budget_limit_usd`) on costs tagged `Project=demoOTA`. Emails at 50 %, 80 % and 100 % of the **forecast**. Shows **$0** until `Project` is an active cost allocation tag, which it can't be on the current Free plan setup (see [Cost allocation tag `Project`](#cost-allocation-tag-project)). Kept on purpose: it costs nothing and starts working once the tag is active. |
 | GitHub OIDC provider | Shared with demoKubernetesCluster: created here or referenced, see below. |
 
 Every resource carries `Project=demoOTA` (plus `ManagedBy`, `Stack`)
@@ -220,25 +220,59 @@ Actions → Variables*. Show the values with `make bootstrap-outputs`.
 
 ## Cost allocation tag `Project`
 
-The budget filters on `Project=demoOTA`, and Cost Explorer splits costs
-per demo by the same tag. AWS counts a tag only once it is **activated as
-a cost allocation tag**. Neither `make` nor this stack does that: a tag
-can be activated only after it has appeared on a billed resource, which
-takes up to about 24 hours after the first apply.
+The budget filters on `Project=demoOTA`, and Cost Explorer could split
+costs per demo by the same tag. AWS counts a tag only once it is
+**activated as a cost allocation tag**.
 
-Activate it once, after that delay:
+**On the current setup the tag can't be activated** (found in #10):
+
+- The account is a **member account** of an AWS Organization. Only the
+  management account can activate cost allocation tags; from the member
+  account, `aws ce list-cost-allocation-tags` fails with
+  `AccessDeniedException: Linked account doesn't have access to cost
+  allocation tags.`
+- The account is on the AWS **Free plan** ("Projects" setup on
+  settings.aws.com). AWS manages the management account, and there is no
+  console of our own for it.
+- Getting access needs *Activate advanced features*. That upgrades the
+  account (ending the Free plan), deletes the Free plan spend limits and
+  can't be undone.
+
+We decided to stay on the Free plan, so #10 was closed as not planned.
+The budget `demo-ota-monthly` stays as it is: it shows $0, costs nothing
+and starts working once the tag is active.
+
+### Cost safety nets in place
+
+Without the tag, these keep the demo's costs in check:
+
+1. **Free plan spend limits and credits.** The Free plan caps what the
+   account can be charged, and its credits cover the demo's usage.
+2. **demoKubernetesCluster's account-wide budget.** It is not filtered
+   by tag, so it sees demoOTA's costs too (mixed with
+   demoKubernetesCluster's).
+3. **Teardown after each demo.** Cloud resources exist only for a demo
+   run and are destroyed afterwards (see `.claude/CLAUDE.md`,
+   "Cheap and ephemeral"). Each PR that adds resources states their cost
+   and checks that a `make` teardown target removes them.
+
+### If the account ever leaves the Free plan
+
+Then the management account can activate the tag. Neither `make` nor
+this stack does it: a tag can be activated only after it has appeared on
+a billed resource, up to about 24 hours after the first apply. In the
+**management account** (the `demo-k8s` profile is the member account and
+gets `AccessDeniedException`):
 
 - Console: *Billing and Cost Management → Cost allocation tags →
   User-defined*, select `Project`, *Activate*. Or:
-- CLI: `AWS_PROFILE=demo-k8s aws ce update-cost-allocation-tags-status
-  --cost-allocation-tags-status TagKey=Project,Status=Active`
+- CLI: `aws ce update-cost-allocation-tags-status
+  --cost-allocation-tags-status TagKey=Project,Status=Active`, with a
+  profile for the management account.
 
-In an AWS Organization, only the management account can activate it.
 The key `Project` is shared: demoKubernetesCluster uses it too (with its
 own value), so a single activation serves both projects. Activation
-works going forward: costs from before it are not tagged. Until then the
-tag-filtered budget shows $0, and demoKubernetesCluster's account-wide
-budget is the safety net.
+works going forward: costs from before it are not tagged.
 
 ## Verify
 
