@@ -190,11 +190,17 @@ Expected findings (accepted, do not fail the check):
 - `SPECIFIC_GITHUB_REPO_AND_BRANCH_RECOMMENDED` (WARNING) on the
   `demo-ota-plan` trust: deliberate. The plan role serves every branch,
   and it is read-only and bound to this repository's IDs.
+- `SPECIFIC_GITHUB_REPO_AND_BRANCH_RECOMMENDED` (WARNING) on the
+  `demo-ota-build-branch` trust: deliberate. Branch builds serve every
+  `issue/*` branch. The wildcard covers branch names only, never pull
+  requests or forks (`ref:refs/pull/N/merge`). Only people with push
+  access can create those branches, and the role can launch only the
+  branch builder, whose cache access is read only.
 - `ALLOW_NOTACTION_WITH_UNSUPPORTED_TAG_CONDITION_KEY_FOR_SERVICE`
   (SUGGESTION) on the apply and boundary policies: the by-tag statement
   allows only actions that support `aws:ResourceTag`; the others are not
   granted by it. That fails closed, which is intended.
-- `CONFIRM_AUDIENCE_CLAIM_TYPE` (SUGGESTION) on both trusts: a reminder
+- `CONFIRM_AUDIENCE_CLAIM_TYPE` (SUGGESTION) on every GitHub trust: a reminder
   that `aud` is single-valued. The trust already uses a plain
   `StringEquals`, without `ForAnyValue`/`ForAllValues`.
 
