@@ -1,10 +1,12 @@
-# Build host (EC2 spot)
+# Build host (EC2 on-demand)
 
 The Yocto image needs more CPU and disk than GitHub-hosted runners offer,
-and there are no local builds. Each build starts an **ephemeral spot
-instance**, which terminates when the build ends. The download and sstate
-caches live in S3 ([storage](../storage/README.md)). This stack defines
-the builders. The [Build workflow](../../.github/workflows/build.yml)
+and there are no local builds. Each build starts an **ephemeral
+on-demand instance**, which terminates when the build ends. Spot is not
+possible in this account (see
+[Why on-demand](#why-on-demand-not-spot)). The download and sstate caches
+live in S3 ([storage](../storage/README.md)). This stack defines the
+builders. The [Build workflow](../../.github/workflows/build.yml)
 starts them (see [Builds](#builds)).
 
 State: `s3://demo-ota-tfstate-<account ID>/build/terraform.tfstate`.
@@ -37,7 +39,7 @@ image.
 
 | Resource | Details |
 |---|---|
-| Launch templates `demo-ota-build`, `demo-ota-build-branch` | Identical apart from the instance profile and `BuildKind`. Ubuntu 24.04 LTS x86_64 (Canonical's public SSM parameter, resolved at plan time; the data source checks that the image is Canonical's). Default type `c6i.2xlarge` (`instance_type`, 8 vCPUs, 16 GiB). Spot, one-time, terminated on interruption. `InstanceInitiatedShutdownBehavior = terminate`. 150 GB gp3 root, encrypted, `DeleteOnTermination`. Public IPv4. IMDSv2 only, instance tags readable from the metadata. Tags `Project=demoOTA`, `BuildKind`, `Name` on the instance, volume, network interface and spot request. |
+| Launch templates `demo-ota-build`, `demo-ota-build-branch` | Identical apart from the instance profile and `BuildKind`. Ubuntu 24.04 LTS x86_64 (Canonical's public SSM parameter, resolved at plan time; the data source checks that the image is Canonical's). Default type `c6i.2xlarge` (`instance_type`, 8 vCPUs, 16 GiB). On-demand. `InstanceInitiatedShutdownBehavior = terminate`. 150 GB gp3 root, encrypted, `DeleteOnTermination`. Public IPv4. IMDSv2 only, instance tags readable from the metadata. Tags `Project=demoOTA`, `BuildKind`, `Name` on the instance, volume and network interface. |
 | Instance profiles and roles `demo-ota-build-host`, `demo-ota-build-host-branch` | Permissions boundary `demo-ota-boundary`. Cache: list and read, plus write for `main`. Artifacts bucket: read and write under `builds/` or `branches/` only. Records bucket, KMS, Secrets Manager, SSM parameters and Private CA are explicitly denied, so no signing material is reachable. |
 | Security group `demo-ota-build` | Default VPC. **No inbound rules** (no SSH, no SSM), all outbound (package mirrors, GitHub, Yocto upstreams, S3). |
 
@@ -94,10 +96,12 @@ and a newer one replaces it.
 1. `make build-kind REF=<ref>` gives the kind; the workflow assumes that
    kind's role for 6 h.
 2. `make build-remote BUILD_KIND=<kind>`
-   ([scripts/build-remote.sh](../../scripts/build-remote.sh)) starts a
-   spot builder from the kind's launch template, with the tags
+   ([scripts/build-remote.sh](../../scripts/build-remote.sh)) starts an
+   on-demand builder from the kind's launch template, with the tags
    `BuildCommit`, `BuildBranch` and `BuildRun` (the workflow run URL).
-   When spot capacity is short it tries c6i, then c7i, then c7a.2xlarge.
+   When on-demand capacity for a type is short
+   (`InsufficientInstanceCapacity`) it tries the next one, cheapest
+   first: c6i, then c7i, then c7a.2xlarge.
 3. On the builder, the launcher runs
    [scripts/build-host.sh](../../scripts/build-host.sh) at that commit. It:
    1. installs the Yocto host packages, the AWS CLI (snap) and kas at the
@@ -120,8 +124,8 @@ and a newer one replaces it.
 5. `make build-host-down BUILD_KIND=<kind>` runs last, also after a
    failure or a cancel.
 
-If the builder disappears without a `status.json` (spot interruption, the
-time limit, a launcher error), `build-remote` fails and shows the state
+If the builder disappears without a `status.json` (the time limit, a
+launcher error), `build-remote` fails and shows the state
 reason and the console output. Re-run the workflow.
 
 ### Version
@@ -156,14 +160,12 @@ so CI can't widen them. Each role may:
 
 - launch instances (`ec2:RunInstances`) only:
   - from the launch template tagged with its own `BuildKind`;
-  - as **spot**;
+  - as **on-demand** (`ec2:InstanceMarketType`);
   - of an allowed type (`build_instance_types`: c6i, c7i, c7a.2xlarge);
   - with its own host instance profile (`ec2:InstanceProfile`, and
     `iam:PassRole` only for that role);
   - with `Project=demoOTA` and its own `BuildKind` as tags in the request;
   - from a Canonical AMI, with the demoOTA security group;
-- create the account's spot service-linked role
-  (`AWSServiceRoleForEC2Spot`) on first use, and no other;
 - terminate, and read the console output of, only instances tagged with
   its own `BuildKind`;
 - read and list its own prefix in the artifacts bucket (`builds/` or
@@ -177,14 +179,15 @@ stops a job after 6 h. The bootstrap's `DenyChangingBootstrap` keeps
 
 ## Capacity
 
-The account's spot vCPU quota (*All Standard Spot Instance Requests*,
-L-34B43A08) is account-wide, shared with demoKubernetesCluster, and is 8.
-A raise to 16 was denied on 2026-11-30 (the account is on the Free plan),
-and the on-demand quota is 8 as well. The builders are therefore
-**2xlarge** (8 vCPUs): **one builder at a time across both kinds**, so
-the Build workflow uses one concurrency group for main and branch builds.
-A build can't start while demoKubernetesCluster runs spot instances;
-`make build-remote` then reports the quota.
+The account's on-demand vCPU quota (*Running On-Demand Standard (A, C,
+D, H, I, M, R, T, Z) instances*, L-1216C47A) is account-wide, shared with
+demoKubernetesCluster, and is 8. A raise of the spot quota to 16 was
+denied on 2026-11-30 (the account is on the Free plan). The builders are
+therefore **2xlarge** (8 vCPUs): **one builder at a time across both
+kinds**, so the Build workflow uses one concurrency group for main and
+branch builds. A build can't start while demoKubernetesCluster runs
+on-demand instances of these families; `make build-remote` then reports
+the quota (`VcpuLimitExceeded`).
 
 With 8 vCPUs a cold build (empty sstate cache) can take most of the 5 h
 time limit. `build-host.sh` therefore gives `make image` the time until
@@ -194,9 +197,19 @@ continues from there; a cold start may take two runs. A branch build
 can't write the cache, so the first build after the cache is created or
 destroyed should be a main build. Warm builds are short.
 
-When spot capacity is reclaimed, the build fails and is re-run. There is
-no on-demand fallback (the roles allow only spot). c6a is not offered in
-eu-north-1, so the other families are c7i and c7a.
+c6a is not offered in eu-north-1, so the other families are c7i and c7a.
+
+### Why on-demand, not spot
+
+The builders were designed as spot instances (#19, #20). The first main
+build failed before a builder started: `RunInstances` was refused by an
+explicit deny in a service control policy (SCP) of the AWS Organization
+the account belongs to. Its statement `DenySpotMarket` matches
+`ec2:InstanceMarketType = spot` for every principal in the account. The
+SCP is outside this project's control, so the builders run on-demand
+(#30). An on-demand builder costs about 3–4 times as much per hour (see
+[Cost](#cost)), but it is never reclaimed mid-build, so there are no
+spot interruptions.
 
 ## How it is applied
 
@@ -206,11 +219,13 @@ workflow plans it on pull requests (`demo-ota-plan`) and applies it on
 `build`). The bucket names follow the storage stack's convention
 (`demo-ota-<purpose>-<account ID>`) and aren't read from its state.
 
-**Before the first plan:** apply the bootstrap change from this issue
+**Before the first plan:** apply the bootstrap change from #20
 (`make bootstrap-plan`, `bootstrap-validate`, `bootstrap-apply`, then
 `make bootstrap-github-vars` for the two new role ARNs). Without it, the
 plan role can't read the public AMI parameter, and the apply role can't
-create the security group.
+create the security group. The switch to on-demand (#30) changes the
+build roles as well: apply the bootstrap before the first on-demand
+build, or the roles still allow only spot.
 
 Locally, a human:
 
@@ -239,10 +254,12 @@ costs nothing and stays between demos.
 
 | Resource | Pricing | Per build | Per month if left running |
 |---|---|---|---|
-| Spot builder, 2xlarge (8 vCPUs) | per second; ~$0.08–0.11/h on 2026-11-29 | ~$0.55 cold (5 h, maybe two runs), ~$0.15 warm (1 h) | ~$80 |
+| On-demand builder c6i.2xlarge (8 vCPUs); c7i ($0.382/h) and c7a ($0.440/h) as fallbacks | per second; $0.364/h (AWS Price List API, 2026-11-30) | ~$0.36 warm (1 h); ~$1.80 cold (5 h), maybe ~$2.50 over two runs | ~$266 |
 | 150 GB gp3 root | per GB-month while it exists | < $0.10 | ~$12 |
 | Public IPv4 | per hour | ~$0.02 | ~$3.65 |
 | Launch templates, roles, profiles, security group | no charge | - | - |
 
-Nothing stays on between demos. The prices are unverified estimates, and
-Infracost doesn't price instances that Terraform doesn't create.
+Nothing stays on between demos. Infracost doesn't price instances that
+Terraform doesn't create. The monthly budget alert is $10: two cold
+starts plus a few warm builds stay below it, but a series of cold builds
+(cache destroyed after each demo) can reach it.
