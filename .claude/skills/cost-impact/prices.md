@@ -31,13 +31,14 @@ Sources:
 | IoT Device Shadow / Registry operations | $1.25 per million | per operation | API `AWSIoT` | 2026-11-27 |
 | IoT Jobs (remote action) | $0.003 per job execution (first 250,000/month) | per request | API `IoTDeviceManagement` | 2026-11-27 |
 | EC2 c6i.4xlarge (16 vCPU, 32 GiB) | ~$0.68/h on-demand; spot usually ~$0.25-0.35/h | on-demand / spot, per second | Unverified | - |
-| EC2 spot, eu-north-1: c6i.4xlarge / c7i.4xlarge (16 vCPU) | $0.14-0.17/h (zones a, b, c); 2xlarge $0.08-0.11/h | spot, per second | `describe-spot-price-history` (eu-north-1) | 2026-11-29 |
+| EC2 on-demand Linux, eu-north-1: c6i.2xlarge / c7i.2xlarge / c7a.2xlarge (8 vCPU), the Yocto builders | $0.364 / $0.382 / $0.440 per hour | on-demand, per second | Price List API `get-products` (`AmazonEC2`, eu-north-1, Linux, shared tenancy) | 2026-11-30 |
+| EC2 spot, eu-north-1: c6i.4xlarge / c7i.4xlarge (16 vCPU) | $0.14-0.17/h (zones a, b, c); 2xlarge $0.08-0.11/h. **Not usable:** the AWS Organization's SCP denies spot in this account (#30) | spot, per second | `describe-spot-price-history` (eu-north-1) | 2026-11-29 |
 | EC2 t3.medium (small host, e.g. hawkBit) | ~$0.042/h on-demand | on-demand, per second | Unverified | - |
 | EBS gp3 volume | ~$0.08 per GB-month | storage, billed while it exists | Unverified | - |
 | NAT gateway | ~$0.045/h (~$33/month) + $0.045 per GB processed | per hour, always on | Unverified | - |
 | Secrets Manager secret | ~$0.40 per secret per month | per month, always on | Unverified | - |
 
-Spot prices change continuously. With AWS credentials:
+Spot prices change continuously (and spot is denied in this account, see above). With AWS credentials:
 `aws ec2 describe-spot-price-history --instance-types c6i.4xlarge --product-descriptions Linux/UNIX --max-items 5`.
 
 ## Looking up a price in the Bulk API
