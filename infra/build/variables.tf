@@ -25,7 +25,7 @@ variable "github_repository" {
 variable "instance_type" {
   description = <<-EOT
     Default instance type of the launch templates. make build-remote may
-    pick another one for spot capacity; the bootstrap's
+    pick another one when on-demand capacity is short; the bootstrap's
     build_instance_types lists what the build roles may launch, and this
     one must be in that list.
   EOT

@@ -227,7 +227,7 @@ kas-lock: ## Bump the upstream pins to the branch heads (demo-ota.lock.yml)
 	$(KAS_CONTAINER) lock --update $(KAS_FILE)
 
 # --- Build host (infra/build) ------------------------------------------------
-# Ephemeral spot builders, two kinds: main (cache read/write) and branch
+# Ephemeral on-demand builders, two kinds: main (cache read/write) and branch
 # (cache read only). See infra/build/README.md.
 BUILD_KIND ?=
 
@@ -245,7 +245,7 @@ build-kind: ## Print the build kind of REF (refs/heads/main: main, refs/heads/is
 # commit (BUILD_COMMIT, default HEAD) must be pushed: the builder fetches
 # it from GitHub. CI then always runs build-host-down.
 .PHONY: build-remote
-build-remote: ## Build the image on a spot builder of BUILD_KIND (main|branch), stream the log, return its exit code
+build-remote: ## Build the image on an on-demand builder of BUILD_KIND (main|branch), stream the log, return its exit code
 	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
 	scripts/build-remote.sh $(BUILD_KIND)
 

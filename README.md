@@ -33,7 +33,7 @@ stores images and coordinates the fleet, and the **Raspberry Pis at home** insta
 updates.
 
 1. The *build* workflow authenticates to AWS with GitHub OIDC and starts an ephemeral
-   EC2 build host. The host builds the Yocto image and the RAUC bundle and writes the
+   on-demand EC2 build host. The host builds the Yocto image and the RAUC bundle and writes the
    artifacts (bundle, SBOM, CVE report) to S3. The Yocto download and sstate caches
    are also kept in S3.
 2. The *release* workflow publishes a signed release (bundle, SBOM, CVE report) from S3.
@@ -50,7 +50,7 @@ updates.
 
 Details:
 - **Build host:** Yocto needs more CPU and disk than GitHub-hosted runners provide, so
-  each build starts an ephemeral EC2 instance (spot) that is terminated afterwards. The
+  each build starts an ephemeral on-demand EC2 instance that is terminated afterwards. The
   download and shared-state (sstate) caches are kept in S3, so rebuilds are fast.
 - **Artifacts:** RAUC bundles, signed in CI, stored in S3. Devices download them over
   HTTPS with pre-signed URLs.

@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# Ephemeral spot EC2 builder for the Yocto image. Two kinds, the same
+# Ephemeral on-demand EC2 builder for the Yocto image. Two kinds, the same
 # apart from the instance profile and the BuildKind tag:
 #
 #   main    demo-ota-build         host demo-ota-build-host         cache read/write, outputs builds/
@@ -205,13 +205,8 @@ resource "aws_launch_template" "builder" {
   # A shutdown from inside (end of build, time limit) terminates it
   instance_initiated_shutdown_behavior = "terminate"
 
-  instance_market_options {
-    market_type = "spot"
-    spot_options {
-      spot_instance_type             = "one-time"
-      instance_interruption_behavior = "terminate"
-    }
-  }
+  # On-demand: the AWS Organization's SCP denies spot (#30), so there
+  # are no instance_market_options
 
   iam_instance_profile {
     arn = aws_iam_instance_profile.host[each.key].arn
@@ -255,7 +250,7 @@ resource "aws_launch_template" "builder" {
   # The RunInstances call passes the instance tags as well (the build
   # roles require them in the request); these tag what else it creates
   dynamic "tag_specifications" {
-    for_each = ["instance", "volume", "network-interface", "spot-instances-request"]
+    for_each = ["instance", "volume", "network-interface"]
     content {
       resource_type = tag_specifications.value
       tags = {

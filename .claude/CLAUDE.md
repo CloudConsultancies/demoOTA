@@ -29,8 +29,8 @@ architecture, scenarios and roadmap.
 - One image for the whole fleet: nothing device-specific in the image;
   device identity (ID, X.509 certificate) is provisioned into the data
   partition separately.
-- Yocto builds run on an ephemeral EC2 (spot) instance; downloads and
-  sstate caches live in S3.
+- Yocto builds run on an ephemeral on-demand EC2 instance (the AWS
+  Organization's SCP denies spot); downloads and sstate caches live in S3.
 - Fleet backend: not decided yet (AWS IoT Core Jobs recommended, Eclipse
   hawkBit the alternative). Do not build on either before the decision.
 
