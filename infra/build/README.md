@@ -39,7 +39,7 @@ image.
 
 | Resource | Details |
 |---|---|
-| Launch templates `demo-ota-build`, `demo-ota-build-branch` | Identical apart from the instance profile and `BuildKind`. Ubuntu 24.04 LTS x86_64 (Canonical's public SSM parameter, resolved at plan time; the data source checks that the image is Canonical's). Default type `c6i.2xlarge` (`instance_type`, 8 vCPUs, 16 GiB). On-demand. `InstanceInitiatedShutdownBehavior = terminate`. 150 GB gp3 root, encrypted, `DeleteOnTermination`. Public IPv4. IMDSv2 only, instance tags readable from the metadata. Tags `Project=demoOTA`, `BuildKind`, `Name` on the instance, volume and network interface. |
+| Launch templates `demo-ota-build`, `demo-ota-build-branch` | Identical apart from the instance profile and `BuildKind`. Ubuntu 24.04 LTS x86_64 (Canonical's public SSM parameter, resolved at plan time; the data source checks that the image is Canonical's). Default type `c6i.4xlarge` (`instance_type`, 16 vCPUs, 32 GiB). On-demand. `InstanceInitiatedShutdownBehavior = terminate`. 150 GB gp3 root, encrypted, `DeleteOnTermination`. Public IPv4. IMDSv2 only, instance tags readable from the metadata. Tags `Project=demoOTA`, `BuildKind`, `Name` on the instance, volume and network interface. |
 | Instance profiles and roles `demo-ota-build-host`, `demo-ota-build-host-branch` | Permissions boundary `demo-ota-boundary`. Cache: list and read, plus write for `main`. Artifacts bucket: read and write under `builds/` or `branches/` only. Records bucket, KMS, Secrets Manager, SSM parameters and Private CA are explicitly denied, so no signing material is reachable. |
 | Security group `demo-ota-build` | Default VPC. **No inbound rules** (no SSH, no SSM), all outbound (package mirrors, GitHub, Yocto upstreams, S3). |
 
@@ -101,7 +101,7 @@ and a newer one replaces it.
    `BuildCommit`, `BuildBranch` and `BuildRun` (the workflow run URL).
    When on-demand capacity for a type is short
    (`InsufficientInstanceCapacity`) it tries the next one, cheapest
-   first: c6i, then c7i, then c7a.2xlarge.
+   first: c6i, then c7i, then c7a.4xlarge.
 3. On the builder, the launcher runs
    [scripts/build-host.sh](../../scripts/build-host.sh) at that commit. It:
    1. installs the Yocto host packages, the AWS CLI (snap) and kas at the
@@ -169,7 +169,7 @@ so CI can't widen them. Each role may:
 - launch instances (`ec2:RunInstances`) only:
   - from the launch template tagged with its own `BuildKind`;
   - as **on-demand** (`ec2:InstanceMarketType`);
-  - of an allowed type (`build_instance_types`: c6i, c7i, c7a.2xlarge);
+  - of an allowed type (`build_instance_types`: c6i, c7i, c7a.4xlarge);
   - with its own host instance profile (`ec2:InstanceProfile`, and
     `iam:PassRole` only for that role);
   - with `Project=demoOTA` and its own `BuildKind` as tags in the request;
@@ -185,7 +185,7 @@ so CI can't widen them. Each role may:
 - describe EC2 resources.
 
 The roles have **no** cache access. Only the host uses the cache. Their
-sessions last up to 6 h, because a cold build can take up to the 5 h limit and GitHub
+sessions last up to 6 h, because a build may run up to the 5 h limit and GitHub
 stops a job after 6 h. The bootstrap's `DenyChangingBootstrap` keeps
 `demo-ota-apply` from changing them.
 
@@ -193,21 +193,23 @@ stops a job after 6 h. The bootstrap's `DenyChangingBootstrap` keeps
 
 The account's on-demand vCPU quota (*Running On-Demand Standard (A, C,
 D, H, I, M, R, T, Z) instances*, L-1216C47A) is account-wide, shared with
-demoKubernetesCluster, and is 8. A raise of the spot quota to 16 was
-denied on 2026-11-30 (the account is on the Free plan). The builders are
-therefore **2xlarge** (8 vCPUs): **one builder at a time across both
-kinds**, so the Build workflow uses one concurrency group for main and
-branch builds. A build can't start while demoKubernetesCluster runs
-on-demand instances of these families; `make build-remote` then reports
+demoKubernetesCluster, and is 24 (raised on 2026-11-30, when the account
+moved to the paid plan). The builders are **4xlarge** (16 vCPUs), for
+speed: a builder costs about the same per build as a 2xlarge, because it
+runs about half as long. Two builders (32 vCPUs) don't fit, so there is
+**one builder at a time across both kinds**, and the Build workflow uses
+one concurrency group for main and branch builds. While a build runs,
+demoKubernetesCluster has 8 vCPUs left. A build can't start while
+demoKubernetesCluster uses more than 8; `make build-remote` then reports
 the quota (`VcpuLimitExceeded`).
 
-With 8 vCPUs a cold build (empty sstate cache) can take most of the 5 h
-time limit. `build-host.sh` therefore gives `make image` the time until
-the scheduled power-off minus 40 min, then interrupts it. A main build
-then still uploads the sstate of the finished tasks, so a re-run
-continues from there; a cold start may take two runs. A branch build
-can't write the cache, so the first build after the cache is created or
-destroyed should be a main build. Warm builds are short.
+A cold build (empty sstate cache) took 106 min on a c6i.2xlarge (8 vCPUs,
+#33), far below the 5 h time limit. As a safety net, `build-host.sh` gives
+`make image` the time until the scheduled power-off minus 40 min, then
+interrupts it. A main build then still uploads the sstate of the finished
+tasks, so a re-run continues from there. A branch build can't write the
+cache, so the first build after the cache is created or destroyed should
+be a main build. Warm builds are short.
 
 c6a is not offered in eu-north-1, so the other families are c7i and c7a.
 
@@ -222,6 +224,11 @@ SCP is outside this project's control, so the builders run on-demand
 (#30). An on-demand builder costs about 3–4 times as much per hour (see
 [Cost](#cost)), but it is never reclaimed mid-build, so there are no
 spot interruptions.
+
+The SCP may have gone when the account moved to the paid plan
+(2026-11-30); that hasn't been checked. The builders stay on-demand: at
+the price of one build the savings of spot don't justify interruptions
+(#34).
 
 ## How it is applied
 
@@ -266,12 +273,12 @@ costs nothing and stays between demos.
 
 | Resource | Pricing | Per build | Per month if left running |
 |---|---|---|---|
-| On-demand builder c6i.2xlarge (8 vCPUs); c7i ($0.382/h) and c7a ($0.440/h) as fallbacks | per second; $0.364/h (AWS Price List API, 2026-11-30) | ~$0.36 warm (1 h); ~$1.80 cold (5 h), maybe ~$2.50 over two runs | ~$266 |
+| On-demand builder c6i.4xlarge (16 vCPUs); c7i ($0.764/h) and c7a ($0.879/h) as fallbacks | per second; $0.728/h (AWS Price List API, 2026-11-30) | ~$0.36 warm (30 min); ~$0.75 cold (~1 h, estimated from 106 min on 8 vCPUs); at most ~$3.64 (5 h limit) | ~$531 |
 | 150 GB gp3 root | per GB-month while it exists | < $0.10 | ~$12 |
 | Public IPv4 | per hour | ~$0.02 | ~$3.65 |
 | Launch templates, roles, profiles, security group | no charge | - | - |
 
 Nothing stays on between demos. Infracost doesn't price instances that
-Terraform doesn't create. The monthly budget alert is $10: two cold
-starts plus a few warm builds stay below it, but a series of cold builds
-(cache destroyed after each demo) can reach it.
+Terraform doesn't create. Compared with the monthly budget
+(`budget_limit_usd` in [infra/bootstrap](../bootstrap/README.md)), a build
+is small: even a builder that runs to its 5 h limit costs about $3.64.

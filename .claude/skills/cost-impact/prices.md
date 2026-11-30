@@ -30,8 +30,8 @@ Sources:
 | IoT Core messaging | $1.00 per million messages (first 1 billion) | per message | API `AWSIoT` | 2026-11-27 |
 | IoT Device Shadow / Registry operations | $1.25 per million | per operation | API `AWSIoT` | 2026-11-27 |
 | IoT Jobs (remote action) | $0.003 per job execution (first 250,000/month) | per request | API `IoTDeviceManagement` | 2026-11-27 |
-| EC2 c6i.4xlarge (16 vCPU, 32 GiB) | ~$0.68/h on-demand; spot usually ~$0.25-0.35/h | on-demand / spot, per second | Unverified | - |
-| EC2 on-demand Linux, eu-north-1: c6i.2xlarge / c7i.2xlarge / c7a.2xlarge (8 vCPU), the Yocto builders | $0.364 / $0.382 / $0.440 per hour | on-demand, per second | Price List API `get-products` (`AmazonEC2`, eu-north-1, Linux, shared tenancy) | 2026-11-30 |
+| EC2 on-demand Linux, eu-north-1: c6i.4xlarge / c7i.4xlarge / c7a.4xlarge (16 vCPU, 32 GiB), the Yocto builders | $0.728 / $0.7644 / $0.87904 per hour | on-demand, per second | Price List API `get-products` (`AmazonEC2`, eu-north-1, Linux, shared tenancy) | 2026-11-30 |
+| EC2 on-demand Linux, eu-north-1: c6i.2xlarge / c7i.2xlarge / c7a.2xlarge (8 vCPU), the former builders | $0.364 / $0.382 / $0.440 per hour | on-demand, per second | Price List API `get-products` (`AmazonEC2`, eu-north-1, Linux, shared tenancy) | 2026-11-30 |
 | EC2 spot, eu-north-1: c6i.4xlarge / c7i.4xlarge (16 vCPU) | $0.14-0.17/h (zones a, b, c); 2xlarge $0.08-0.11/h. **Not usable:** the AWS Organization's SCP denies spot in this account (#30) | spot, per second | `describe-spot-price-history` (eu-north-1) | 2026-11-29 |
 | EC2 t3.medium (small host, e.g. hawkBit) | ~$0.042/h on-demand | on-demand, per second | Unverified | - |
 | EBS gp3 volume | ~$0.08 per GB-month | storage, billed while it exists | Unverified | - |
