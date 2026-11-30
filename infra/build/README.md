@@ -113,10 +113,13 @@ and a newer one replaces it.
       hash equivalence DB) from the cache bucket into `/work`;
    5. runs `make image` as the unprivileged user `builder` (bitbake refuses
       root), with the image version in `DEMO_OTA_VERSION`;
-   6. checks the image: `/etc/rauc/ca.cert.pem` in the ext4 rootfs is the
-      committed CA certificate, and os-release has the version;
-   7. uploads the outputs and `build-info.json`;
-   8. **main builds:** syncs the caches back to S3.
+   6. **main builds:** syncs the caches back to S3 right away, also when
+      `make image` failed or timed out. A step that fails later (checks,
+      outputs) then can't lose the sstate;
+   7. checks the image: `/etc/rauc/ca.cert.pem` in the ext4 rootfs is the
+      committed CA certificate, and os-release has the version (see
+      [Version](#version));
+   8. uploads the outputs and `build-info.json`.
 4. Meanwhile `build-remote` prints the build log into the workflow log as
    the builder uploads it (about every minute). When the instance has
    terminated, it reads `status.json`, writes the job summary (kind,
@@ -133,8 +136,13 @@ reason and the console output. Re-run the workflow.
 `<YYYY.MM.DD>+<short sha>` for main builds and
 `<YYYY.MM.DD>+<short sha>.branch` for branch builds (UTC date of the
 build). It goes through kas `env:` into `DISTRO_VERSION`, so it shows up
-as `VERSION` in `/etc/os-release`. `VERSION_ID` there has the `+`
-replaced by `-`, because the os-release format doesn't allow `+` there.
+in `/etc/os-release` as:
+
+- `VERSION="<version> (scarthgap)"`: Poky adds the distro codename;
+- `VERSION_ID=<version>` with the `+` replaced by `-`, because the
+  os-release format doesn't allow `+` there.
+
+The image check requires both.
 
 ### What ends up in S3
 
@@ -165,7 +173,11 @@ so CI can't widen them. Each role may:
   - with its own host instance profile (`ec2:InstanceProfile`, and
     `iam:PassRole` only for that role);
   - with `Project=demoOTA` and its own `BuildKind` as tags in the request;
-  - from a Canonical AMI, with the demoOTA security group;
+  - from a Canonical AMI, with the demoOTA security group. EC2 reports
+    Canonical's public AMIs with `ec2:Owner = amazon` (Canonical is a
+    verified provider), so the role checks `ec2:Owner = amazon` and the
+    image's account, `aws:ResourceAccount = 099720109477` (Canonical);
+
 - terminate, and read the console output of, only instances tagged with
   its own `BuildKind`;
 - read and list its own prefix in the artifacts bucket (`builds/` or

@@ -11,10 +11,11 @@
 #   1. host packages, AWS CLI, kas (version pinned in the Makefile)
 #   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
 #   3. caches from S3 into /work (downloads, sstate, hash equivalence DB)
-#   4. make image, as the unprivileged user builder (bitbake refuses root)
+#   4. make image, as the unprivileged user builder (bitbake refuses root);
+#      main builds then sync the caches back right away (also after a failed
+#      or timed-out make image), so a later failing step can't lose them
 #   5. checks on the image: RAUC keyring is our CA, os-release has the version
-#   6. outputs + build-info.json to <prefix>/<sha>/; main builds: caches back
-#      (also after a failed or timed-out make image, see step 4)
+#   6. outputs + build-info.json to <prefix>/<sha>/
 #
 # Every run also writes runs/<instance ID>/build.log (re-uploaded every
 # minute while it runs) and, last, runs/<instance ID>/status.json with the
@@ -184,8 +185,9 @@ sync_down() {
 }
 timed cache_down sync_down
 
-# Main builds only: the caches back to S3, after the build, or after a
-# failed or timed-out one, so its finished tasks are not built again
+# Main builds only: the caches back to S3 right after make image, whether
+# it succeeded, failed or timed out, so its finished tasks are not built
+# again even if a later step (outputs, checks) fails
 sync_up() {
   aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/downloads/" "$CACHE_S3/downloads/"
   aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/sstate-cache/" "$CACHE_S3/sstate-cache/"
@@ -243,6 +245,13 @@ if ((build_rc != 0)); then
   exit "$build_rc"
 fi
 
+# The sstate of a main build is valid whatever the checks below say (the
+# commit is on main, so it was reviewed): save it before they run
+if [[ $BUILD_KIND == main ]]; then
+  step "caches to S3"
+  timed cache_up sync_up
+fi
+
 # --- 5. Checks and outputs --------------------------------------------------
 step "outputs"
 DEPLOY=$BUILD_DIR/tmp/deploy/images/$MACHINE
@@ -258,9 +267,17 @@ debugfs -R "cat /etc/rauc/ca.cert.pem" "$OUT_DIR/$BASE.ext4" >"$WORK/keyring.pem
 cmp -s "$WORK/keyring.pem" "$REPO_DIR/yocto/meta-demo-ota/recipes-core/rauc/files/ca.cert.pem" \
   || { echo "build-host: the image's RAUC keyring is not the demoOTA CA certificate" >&2; exit 1; }
 echo "ok  RAUC keyring /etc/rauc/ca.cert.pem is the demoOTA CA certificate"
+# Poky writes VERSION="<DISTRO_VERSION> (<DISTRO_CODENAME>)" and
+# VERSION_ID=<DISTRO_VERSION> with "+" replaced by "-" (os-release format)
 debugfs -R "cat /usr/lib/os-release" "$OUT_DIR/$BASE.ext4" >"$WORK/os-release" 2>/dev/null
-grep -qxF "VERSION=\"$VERSION\"" "$WORK/os-release" \
-  || { echo "build-host: os-release does not have VERSION=\"$VERSION\":" >&2; cat "$WORK/os-release" >&2; exit 1; }
+os_version=$(sed -n 's/^VERSION=//p' "$WORK/os-release")
+os_version_id=$(sed -n 's/^VERSION_ID=//p' "$WORK/os-release")
+if [[ $os_version_id != "${VERSION//+/-}" ]] ||
+  [[ $os_version != "\"$VERSION\"" && $os_version != "\"$VERSION ("*")\"" ]]; then
+  echo "build-host: os-release does not have VERSION=\"${VERSION} (<codename>)\" and VERSION_ID=${VERSION//+/-}:" >&2
+  cat "$WORK/os-release" >&2
+  exit 1
+fi
 echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$WORK/os-release" | tr '\n' ' ')"
 
 step "build-info.json"
@@ -280,11 +297,5 @@ cat "$OUT_DIR/build-info.json"
 
 step "upload outputs to $OUT_S3/"
 timed outputs_up aws s3 cp --only-show-errors --recursive "$OUT_DIR/" "$OUT_S3/"
-
-# --- 6. Caches back (main builds only) --------------------------------------
-if [[ $BUILD_KIND == main ]]; then
-  step "caches to S3"
-  timed cache_up sync_up
-fi
 
 STEP="done"
