@@ -12,6 +12,12 @@ machine: raspberrypi4-64
 distro: demo-ota
 target: demo-ota-image
 
+# Passed from the environment into bitbake (the value here is the default).
+# The builder sets the image version (scripts/build-host.sh); the distro
+# uses it as DISTRO_VERSION, which ends up in /etc/os-release.
+env:
+  DEMO_OTA_VERSION: "0.1+local"
+
 repos:
   # This repository (no url: the repo that holds this file)
   demoOTA:
