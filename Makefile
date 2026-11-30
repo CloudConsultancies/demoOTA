@@ -186,7 +186,7 @@ signing-key-absent: ## Fail if RAUC_SIGNING_KEY is set (jobs outside the release
 	@echo "RAUC_SIGNING_KEY is empty here, as expected."
 
 # --- Yocto image (kas) ------------------------------------------------------
-# The image is built only on the EC2 builder (#20), which sets the work,
+# The image is built only on the EC2 builder (scripts/build-host.sh), which sets the work,
 # download and sstate directories (the caches synced from S3). Upstream
 # versions: yocto/kas/demo-ota.yml + demo-ota.lock.yml. See yocto/README.md.
 KAS_FILE      := yocto/kas/demo-ota.yml
@@ -206,7 +206,7 @@ KAS_CONTAINER  = docker run --rm --user root -v $(CURDIR):/repo -w /repo \
 .PHONY: image
 image: ## Build the image with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE_DIR set)
 	@for v in KAS_WORK_DIR DL_DIR SSTATE_DIR; do \
-	  [ -n "$${!v}" ] || { echo "Set $$v: the image is built on the builder (#20), not here."; exit 1; }; \
+	  [ -n "$${!v}" ] || { echo "Set $$v: the image is built on the builder (make build-remote), not here."; exit 1; }; \
 	done
 	kas build $(KAS_FILE)
 
@@ -215,6 +215,11 @@ image: ## Build the image with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE
 image-check: ## Parse-only check of the Yocto configuration (kas container, no build)
 	mkdir -p $(KAS_LOCAL_DIR)
 	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image >/dev/null && python3 /repo/scripts/image-check.py'
+
+# The builder installs this kas version (scripts/build-host.sh)
+.PHONY: kas-version
+kas-version: ## Print the pinned kas version
+	@echo $(KAS_VERSION)
 
 .PHONY: kas-lock
 kas-lock: ## Bump the upstream pins to the branch heads (demo-ota.lock.yml)
@@ -225,6 +230,24 @@ kas-lock: ## Bump the upstream pins to the branch heads (demo-ota.lock.yml)
 # Ephemeral spot builders, two kinds: main (cache read/write) and branch
 # (cache read only). See infra/build/README.md.
 BUILD_KIND ?=
+
+# The build kind of a git ref: main builds on main, branch builds on
+# issue/* branches, nothing else (CI picks the role from it, before AWS)
+.PHONY: build-kind
+build-kind: ## Print the build kind of REF (refs/heads/main: main, refs/heads/issue/*: branch)
+	@case "$(REF)" in \
+	  refs/heads/main) echo main ;; \
+	  refs/heads/issue/*) echo branch ;; \
+	  *) echo "No builds for '$(REF)': only main (main builds) and issue/* branches (branch builds)." >&2; exit 1 ;; \
+	esac
+
+# Needs the build role of BUILD_KIND (CI) and AWS_ARTIFACTS_BUCKET. The
+# commit (BUILD_COMMIT, default HEAD) must be pushed: the builder fetches
+# it from GitHub. CI then always runs build-host-down.
+.PHONY: build-remote
+build-remote: ## Build the image on a spot builder of BUILD_KIND (main|branch), stream the log, return its exit code
+	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
+	scripts/build-remote.sh $(BUILD_KIND)
 
 # Teardown: CI runs it at the end of every build with its kind's role.
 # Without BUILD_KIND it stops both kinds (a human, AWS_PROFILE=demo-k8s).

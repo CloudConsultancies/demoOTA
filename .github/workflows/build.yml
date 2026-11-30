@@ -1,0 +1,62 @@
+name: Build
+
+# Yocto image build on an ephemeral spot EC2 builder (infra/build). All
+# logic is in make targets; see infra/build/README.md > Builds.
+#   main:      push to main touching the image, or run by hand on main.
+#              Main build: role demo-ota-build, cache read/write, outputs
+#              under builds/<sha>/.
+#   issue/*:   run by hand on the branch only. Branch build: role
+#              demo-ota-build-branch, cache read only, outputs under
+#              branches/<sha>/ (kept 7 days).
+#   other ref: fails before touching AWS.
+# Pull requests start no builds: run this workflow on the issue branch.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "yocto/**"
+      - "app/**"
+      - "scripts/build-host.sh"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# One builder at a time across both kinds: the account's spot vCPU quota
+# (8) fits one 2xlarge. A running build is never cancelled; GitHub keeps
+# at most one waiting run, and a newer one replaces it.
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build image
+    runs-on: ubuntu-latest
+    # Under GitHub's 6 h job limit and the role's 6 h session; the builder
+    # stops itself after 5 h
+    timeout-minutes: 340
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+      BUILD_COMMIT: ${{ github.sha }}
+      BUILD_BRANCH: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build kind of ${{ github.ref }}
+        id: kind
+        run: echo "kind=$(make -s build-kind REF="$GITHUB_REF")" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@v6
+        id: aws
+        with:
+          role-to-assume: ${{ steps.kind.outputs.kind == 'main' && vars.AWS_BUILD_ROLE_ARN || vars.AWS_BUILD_BRANCH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 21600
+      - run: make build-remote BUILD_KIND=${{ steps.kind.outputs.kind }}
+      # Also after a failure or a cancel
+      - name: Terminate the builder
+        if: always() && steps.aws.outcome == 'success'
+        run: make build-host-down BUILD_KIND=${{ steps.kind.outputs.kind }}
