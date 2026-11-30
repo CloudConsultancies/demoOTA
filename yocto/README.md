@@ -19,11 +19,22 @@ kas files are the only place where upstream versions are set.
 
 ## Building
 
-The image is built only on the ephemeral EC2 builder (#20), never on the
-dev machine. There, `make image` runs `kas build yocto/kas/demo-ota.yml`
-with `KAS_WORK_DIR`, `DL_DIR` and `SSTATE_DIR` from the environment (the
-downloads and sstate caches synced from S3). Without them, `make image`
-refuses to start.
+The image is built only on the ephemeral EC2 builder, never on the dev
+machine: the Build workflow starts it (`make build-remote`, see
+[infra/build](../infra/build/README.md#builds)). There, `make image` runs
+`kas build yocto/kas/demo-ota.yml` with `KAS_WORK_DIR`, `DL_DIR` and
+`SSTATE_DIR` from the environment (the downloads and sstate caches synced
+from S3). Without them, `make image` refuses to start.
+
+To build an issue's changes before the merge, push its branch and run
+`gh workflow run build.yml --ref issue/N-...` (a branch build: it reads the
+cache of the last main build but never writes to it).
+
+The builder sets the image version (`<YYYY.MM.DD>+<short sha>`, plus
+`.branch` for branch builds) in `DEMO_OTA_VERSION`. kas passes it into
+bitbake (`env:` in the kas file), and the distro uses it as
+`DISTRO_VERSION`, which ends up in `/etc/os-release`. Local kas runs get
+the default `0.1+local`.
 
 Locally, `make image-check` runs kas in its container (`ghcr.io/siemens/kas/kas`,
 version pinned in the Makefile). It checks out the layers into the
@@ -40,7 +51,7 @@ It checks:
 - `meta-demo-ota` holds no certificate or key except the CA certificate
 
 Local kas runs use shallow clones (`KAS_CLONE_DEPTH=1`, latest commit only),
-because a full poky clone is several hundred MB. The builder (#20) clones in
+because a full poky clone is several hundred MB. The builder clones in
 full. The first run downloads the container and the layers; later runs reuse
 them from `build/kas/`.
 
@@ -76,7 +87,7 @@ meta-rauc-community has a release branch for it.
    branch and rewrites `kas/demo-ota.lock.yml`.
 2. `make image-check`.
 3. Review the diff of the lock file (`git diff yocto/kas/demo-ota.lock.yml`),
-   commit it in its own pull request and test it with a branch build (#20).
+   commit it in its own pull request and test it with a branch build.
 
 To change a branch (for example to the next LTS), edit `branch:` in
 `kas/demo-ota.yml` and run the same steps.

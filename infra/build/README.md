@@ -4,7 +4,8 @@ The Yocto image needs more CPU and disk than GitHub-hosted runners offer,
 and there are no local builds. Each build starts an **ephemeral spot
 instance**, which terminates when the build ends. The download and sstate
 caches live in S3 ([storage](../storage/README.md)). This stack defines
-the builders. The *build* workflow (#20) starts them.
+the builders. The [Build workflow](../../.github/workflows/build.yml)
+starts them (see [Builds](#builds)).
 
 State: `s3://demo-ota-tfstate-<account ID>/build/terraform.tfstate`.
 
@@ -61,7 +62,7 @@ is a fixed launcher. It:
    `OUTPUTS_PREFIX` and `REPOSITORY` set;
 4. powers off when the script ends, whatever the outcome.
 
-`make build-remote` (#20) starts a builder with the tags and never
+`make build-remote` starts a builder with the tags and never
 overrides the user data. The launcher's output is in the console output
 (`ec2:GetConsoleOutput`). `build-host.sh` uploads the build log under the
 build's prefix.
@@ -69,6 +70,84 @@ build's prefix.
 The time limit is a safety net, not a guarantee: code on the builder runs
 as root and could cancel the scheduled power-off. The workflow therefore
 always runs `make build-host-down` at the end (see Teardown).
+
+## Builds
+
+The [Build workflow](../../.github/workflows/build.yml) runs `make`
+targets only:
+
+| Trigger | Build kind | Role |
+|---|---|---|
+| push to `main` touching `yocto/`, `app/`, `scripts/build-host.sh` or the workflow; run by hand on `main` | main | `demo-ota-build` |
+| run by hand on an `issue/*` branch: `gh workflow run build.yml --ref issue/N-...` | branch | `demo-ota-build-branch` |
+| any other ref | none: `make build-kind` fails before AWS is touched | - |
+
+Pull requests start no builds. To build an issue's Yocto changes before
+the merge, run the workflow on its branch (pushed first).
+
+One build runs at a time, main and branch alike (see [Capacity](#capacity)).
+A running build is never cancelled. GitHub keeps at most one waiting run,
+and a newer one replaces it.
+
+### One build, step by step
+
+1. `make build-kind REF=<ref>` gives the kind; the workflow assumes that
+   kind's role for 6 h.
+2. `make build-remote BUILD_KIND=<kind>`
+   ([scripts/build-remote.sh](../../scripts/build-remote.sh)) starts a
+   spot builder from the kind's launch template, with the tags
+   `BuildCommit`, `BuildBranch` and `BuildRun` (the workflow run URL).
+   When spot capacity is short it tries c6i, then c7i, then c7a.4xlarge.
+3. On the builder, the launcher runs
+   [scripts/build-host.sh](../../scripts/build-host.sh) at that commit. It:
+   1. installs the Yocto host packages, the AWS CLI (snap) and kas at the
+      version pinned in the Makefile (`make kas-version`);
+   2. clones this repository at the commit into `/work/demoOTA`;
+   3. **branch builds:** tries one write to the cache and stops unless S3
+      denies it, so a wrong host role can't go unnoticed;
+   4. syncs `downloads/`, `sstate-cache/` and `hashserv.db` (bitbake's
+      hash equivalence DB) from the cache bucket into `/work`;
+   5. runs `make image` as the unprivileged user `builder` (bitbake refuses
+      root), with the image version in `DEMO_OTA_VERSION`;
+   6. checks the image: `/etc/rauc/ca.cert.pem` in the ext4 rootfs is the
+      committed CA certificate, and os-release has the version;
+   7. uploads the outputs and `build-info.json`;
+   8. **main builds:** syncs the caches back to S3.
+4. Meanwhile `build-remote` prints the build log into the workflow log as
+   the builder uploads it (about every minute). When the instance has
+   terminated, it reads `status.json`, writes the job summary (kind,
+   version, S3 location, step times) and exits with the build's exit code.
+5. `make build-host-down BUILD_KIND=<kind>` runs last, also after a
+   failure or a cancel.
+
+If the builder disappears without a `status.json` (spot interruption, the
+time limit, a launcher error), `build-remote` fails and shows the state
+reason and the console output. Re-run the workflow.
+
+### Version
+
+`<YYYY.MM.DD>+<short sha>` for main builds and
+`<YYYY.MM.DD>+<short sha>.branch` for branch builds (UTC date of the
+build). It goes through kas `env:` into `DISTRO_VERSION`, so it shows up
+as `VERSION` in `/etc/os-release`. `VERSION_ID` there has the `+`
+replaced by `-`, because the os-release format doesn't allow `+` there.
+
+### What ends up in S3
+
+Under `s3://demo-ota-artifacts-<account ID>/<builds|branches>/<sha>/`:
+
+| Object | Content |
+|---|---|
+| `demo-ota-image-raspberrypi4-64.rootfs.wic.bz2`, `.wic.bmap` | SD card image and its block map (flash with `bmaptool`) |
+| `demo-ota-image-raspberrypi4-64.rootfs.ext4` | rootfs slot image, input of the RAUC bundle (#21) |
+| `demo-ota-image-raspberrypi4-64.rootfs.manifest` and the other `rootfs.*` files of the deploy directory | package list, SPDX |
+| `build-info.json` | commit, branch, build kind, version, build time, workflow run, builder, SHA-256 of every output |
+| `runs/<instance ID>/build.log`, `status.json` | log and result of each run (exit code, failed step, seconds per step) |
+
+The outputs of a later build of the same commit replace those of an
+earlier one (the bucket keeps old versions for 7 days); each run keeps its
+own log. The cache bucket holds `downloads/`, `sstate-cache/` and
+`hashserv.db`, written by main builds only.
 
 ## Roles (in the bootstrap)
 
@@ -102,8 +181,8 @@ The account's spot vCPU quota (*All Standard Spot Instance Requests*,
 L-34B43A08) is account-wide, shared with demoKubernetesCluster, and was 8
 on 2026-11-29. A 4xlarge needs 16, so the quota has to be raised to 16
 before the first build. That allows **one builder at a time across both
-kinds**, so the build workflow (#20) uses one concurrency group for main
-and branch builds.
+kinds**, so the Build workflow uses one concurrency group for main and
+branch builds.
 
 When spot capacity is reclaimed, the build fails and is re-run. There is
 no on-demand fallback (the roles allow only spot). c6a.4xlarge is not
