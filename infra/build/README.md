@@ -165,7 +165,11 @@ so CI can't widen them. Each role may:
   - with its own host instance profile (`ec2:InstanceProfile`, and
     `iam:PassRole` only for that role);
   - with `Project=demoOTA` and its own `BuildKind` as tags in the request;
-  - from a Canonical AMI, with the demoOTA security group;
+  - from a Canonical AMI, with the demoOTA security group. EC2 reports
+    Canonical's public AMIs with `ec2:Owner = amazon` (Canonical is a
+    verified provider), so the role checks `ec2:Owner = amazon` and the
+    image's account, `aws:ResourceAccount = 099720109477` (Canonical);
+
 - terminate, and read the console output of, only instances tagged with
   its own `BuildKind`;
 - read and list its own prefix in the artifacts bucket (`builds/` or

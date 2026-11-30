@@ -145,7 +145,10 @@ data "aws_iam_policy_document" "build" {
     }
   }
 
-  # Public images have no account in their ARN
+  # Public images have no account in their ARN. EC2 reports Canonical, a
+  # verified provider, as ec2:Owner "amazon" (#33); the image's own
+  # account (aws:ResourceAccount) narrows that to Canonical's images, so
+  # a request can't swap in another Amazon or verified-provider AMI.
   statement {
     sid       = "RunFromCanonicalImage"
     actions   = ["ec2:RunInstances"]
@@ -153,6 +156,11 @@ data "aws_iam_policy_document" "build" {
     condition {
       test     = "StringEquals"
       variable = "ec2:Owner"
+      values   = ["amazon"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceAccount"
       values   = [var.ubuntu_ami_owner]
     }
   }

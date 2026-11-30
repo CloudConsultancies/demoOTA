@@ -100,7 +100,12 @@ variable "build_instance_types" {
 }
 
 variable "ubuntu_ami_owner" {
-  description = "AWS account of Canonical, owner of the Ubuntu AMIs the builders boot from"
+  description = <<-EOT
+    AWS account of Canonical, owner of the Ubuntu AMIs the builders boot
+    from. The build roles check it as aws:ResourceAccount of the image:
+    EC2 reports Canonical's public AMIs with ec2:Owner "amazon" (verified
+    provider), not with this account ID (#33).
+  EOT
   type        = string
   default     = "099720109477"
 }
