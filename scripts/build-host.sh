@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# One Yocto build on the ephemeral EC2 builder (infra/build). Runs as root,
+# started by the launcher in the launch template's user data, which then
+# powers the instance off (= terminates it), whatever this script returns.
+#
+# From the launcher:  BUILD_COMMIT BUILD_KIND CACHE_BUCKET ARTIFACTS_BUCKET
+#                     OUTPUTS_PREFIX REPOSITORY
+# From the instance tags (set by scripts/build-remote.sh):
+#                     BuildBranch, BuildRun (optional, for build-info.json)
+#
+#   1. host packages, AWS CLI, kas (version pinned in the Makefile)
+#   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
+#   3. caches from S3 into /work (downloads, sstate, hash equivalence DB)
+#   4. make image, as the unprivileged user builder (bitbake refuses root)
+#   5. checks on the image: RAUC keyring is our CA, os-release has the version
+#   6. outputs + build-info.json to <prefix>/<sha>/; main builds: caches back
+#
+# Every run also writes runs/<instance ID>/build.log (re-uploaded every
+# minute while it runs) and, last, runs/<instance ID>/status.json with the
+# exit code. scripts/build-remote.sh streams the one and waits for the other.
+# Branch builds never write the cache: the host role denies it, and step 3
+# checks that the denial is in place.
+set -Eeuo pipefail
+
+for v in BUILD_COMMIT BUILD_KIND CACHE_BUCKET ARTIFACTS_BUCKET OUTPUTS_PREFIX REPOSITORY; do
+  [[ -n ${!v:-} ]] || { echo "build-host: $v is not set (run by the launcher only)" >&2; exit 1; }
+done
+[[ $BUILD_KIND == main || $BUILD_KIND == branch ]] || { echo "build-host: BUILD_KIND '$BUILD_KIND'" >&2; exit 1; }
+
+WORK=/work
+REPO_DIR=$WORK/demoOTA
+BUILD_DIR=$WORK/build                       # kas: KAS_WORK_DIR/build
+OUT_DIR=$WORK/outputs
+LOG=$WORK/build.log
+MACHINE=raspberrypi4-64
+IMAGE=demo-ota-image
+BUILD_USER=builder
+
+mkdir -p "$WORK" "$OUT_DIR"
+exec > >(tee -a "$LOG") 2>&1
+
+imds() {
+  local token
+  token=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token \
+    -H "X-aws-ec2-metadata-token-ttl-seconds: 300") || return 1
+  curl -fsS -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/meta-data/$1"
+}
+
+INSTANCE_ID=$(imds instance-id)
+AWS_DEFAULT_REGION=$(imds placement/region)
+export AWS_DEFAULT_REGION
+BRANCH=$(imds tags/instance/BuildBranch 2>/dev/null) || BRANCH=""
+RUN_URL=$(imds tags/instance/BuildRun 2>/dev/null) || RUN_URL=""
+INSTANCE_TYPE=$(imds instance-type)
+
+SHORT_SHA=${BUILD_COMMIT:0:7}
+VERSION="$(date -u +%Y.%m.%d)+$SHORT_SHA"
+[[ $BUILD_KIND == branch ]] && VERSION+=".branch"
+STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+OUT_S3="s3://$ARTIFACTS_BUCKET/$OUTPUTS_PREFIX/$BUILD_COMMIT"
+RUN_S3="$OUT_S3/runs/$INSTANCE_ID"
+CACHE_S3="s3://$CACHE_BUCKET"
+
+# --- Bookkeeping: steps, timings, status ------------------------------------
+STEP=start
+declare -A SECONDS_OF
+step() {
+  STEP=$1
+  echo
+  echo "=== build-host: $STEP ($(date -u +%H:%M:%S)) ==="
+}
+timed() { # timed <name> <command...>: run it and record its duration
+  local name=$1 t0=$SECONDS
+  shift
+  "$@"
+  SECONDS_OF[$name]=$((SECONDS - t0))
+}
+
+timings_json() {
+  local k out="{}"
+  for k in "${!SECONDS_OF[@]}"; do
+    out=$(jq -c --arg k "$k" --argjson v "${SECONDS_OF[$k]}" '. + {($k): $v}' <<<"$out")
+  done
+  echo "$out"
+}
+
+upload_log() { aws s3 cp --only-show-errors "$LOG" "$RUN_S3/build.log" || true; }
+
+finish() {
+  local rc=$?
+  set +e
+  [[ -n ${LOG_LOOP:-} ]] && kill "$LOG_LOOP" 2>/dev/null
+  if ! command -v aws >/dev/null || ! command -v jq >/dev/null; then
+    echo "build-host: failed before the AWS CLI and jq were installed (exit $rc)"
+    exit "$rc"
+  fi
+  echo
+  echo "=== build-host: finished with exit code $rc (step: $STEP) ==="
+  sleep 1 # let tee write the last lines
+  upload_log
+  jq -n --argjson rc "$rc" --arg step "$STEP" --arg version "$VERSION" \
+    --arg kind "$BUILD_KIND" --arg commit "$BUILD_COMMIT" --arg instance "$INSTANCE_ID" \
+    --arg type "$INSTANCE_TYPE" --arg started "$STARTED" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg outputs "$OUT_S3/" --argjson seconds "$(timings_json)" \
+    '{exit_code: $rc, failed_step: (if $rc == 0 then null else $step end), version: $version,
+      build_kind: $kind, commit: $commit, instance_id: $instance, instance_type: $type,
+      started: $started, finished: $finished, outputs: $outputs, seconds: $seconds}' \
+    > "$WORK/status.json"
+  cat "$WORK/status.json"
+  aws s3 cp --only-show-errors "$WORK/status.json" "$RUN_S3/status.json"
+  exit "$rc"
+}
+trap finish EXIT
+
+as_builder() { runuser -u "$BUILD_USER" -- env HOME="/home/$BUILD_USER" LANG=en_US.UTF-8 PATH="/opt/kas/bin:$PATH" "$@"; }
+
+echo "build-host: $BUILD_KIND build of $BUILD_COMMIT (version $VERSION) on $INSTANCE_ID ($INSTANCE_TYPE)"
+
+# --- 1. Host ----------------------------------------------------------------
+step "host packages"
+install_host() {
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -q
+  # Yocto scarthgap host packages (Ubuntu), plus jq, debugfs (e2fsprogs) and
+  # python3-venv for kas
+  apt-get install -y -q --no-install-recommends \
+    build-essential chrpath cpio debianutils diffstat file gawk gcc git \
+    iputils-ping libacl1 locales lz4 python3 python3-git python3-jinja2 \
+    python3-pexpect python3-pip python3-subunit python3-venv socat texinfo \
+    unzip wget xz-utils zstd jq e2fsprogs
+  locale-gen en_US.UTF-8
+  # AWS CLI v2 from its signed snap (not in the Ubuntu archive)
+  snap install aws-cli --classic
+  # Ubuntu 24.04 restricts unprivileged user namespaces, which bitbake
+  # uses to cut tasks off the network
+  sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  id "$BUILD_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$BUILD_USER"
+  chown "$BUILD_USER:" "$WORK"
+}
+timed host install_host
+export PATH="/snap/bin:$PATH"
+aws configure set default.s3.max_concurrent_requests 64
+
+# The log reaches S3 while the build runs; build-remote streams it
+( while sleep 60; do upload_log; done ) &
+LOG_LOOP=$!
+
+# --- 2. Repository ----------------------------------------------------------
+step "clone $REPOSITORY at $BUILD_COMMIT"
+clone() {
+  as_builder git clone -q "https://github.com/$REPOSITORY.git" "$REPO_DIR"
+  as_builder git -C "$REPO_DIR" -c advice.detachedHead=false checkout -q "$BUILD_COMMIT"
+}
+timed clone clone
+KAS_VERSION=$(make -s -C "$REPO_DIR" kas-version)
+step "kas $KAS_VERSION"
+python3 -m venv /opt/kas
+/opt/kas/bin/pip install -q "kas==$KAS_VERSION"
+
+# --- 3. Caches --------------------------------------------------------------
+if [[ $BUILD_KIND == branch ]]; then
+  step "check that the cache is read-only for branch builds"
+  if echo probe | aws s3 cp - "$CACHE_S3/write-probe-$INSTANCE_ID" 2>"$WORK/probe.err"; then
+    echo "build-host: a branch build could write to the cache: the host role is wrong" >&2
+    exit 1
+  fi
+  grep -q AccessDenied "$WORK/probe.err" || { cat "$WORK/probe.err" >&2; exit 1; }
+  echo "Cache write denied, as expected: $(tr -s '\n' ' ' <"$WORK/probe.err")"
+fi
+
+step "caches from S3"
+sync_down() {
+  as_builder mkdir -p "$WORK/downloads" "$WORK/sstate-cache" "$BUILD_DIR/cache"
+  aws s3 sync --only-show-errors "$CACHE_S3/downloads/" "$WORK/downloads/"
+  aws s3 sync --only-show-errors "$CACHE_S3/sstate-cache/" "$WORK/sstate-cache/"
+  # bitbake's hash equivalence DB (BB_HASHSERVE=auto: PERSISTENT_DIR, i.e.
+  # build/cache); without it, equivalent sstate objects are not found
+  aws s3 cp --only-show-errors "$CACHE_S3/hashserv.db" "$BUILD_DIR/cache/hashserv.db" 2>/dev/null \
+    || echo "No hash equivalence DB in the cache yet."
+  chown -R "$BUILD_USER:" "$WORK/downloads" "$WORK/sstate-cache" "$BUILD_DIR"
+  echo "downloads: $(du -sh "$WORK/downloads" | cut -f1), sstate: $(du -sh "$WORK/sstate-cache" | cut -f1)"
+}
+timed cache_down sync_down
+
+# --- 4. Build ---------------------------------------------------------------
+step "make image"
+timed build as_builder env KAS_WORK_DIR="$WORK" DL_DIR="$WORK/downloads" SSTATE_DIR="$WORK/sstate-cache" \
+  DEMO_OTA_VERSION="$VERSION" make -C "$REPO_DIR" image
+
+# --- 5. Checks and outputs --------------------------------------------------
+step "outputs"
+DEPLOY=$BUILD_DIR/tmp/deploy/images/$MACHINE
+BASE=$IMAGE-$MACHINE.rootfs
+# The stable names are symlinks to the timestamped files: copy their targets
+find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -exec cp -L {} "$OUT_DIR/" \;
+for ext in ext4 wic.bz2 wic.bmap manifest; do
+  [[ -f $OUT_DIR/$BASE.$ext ]] || { echo "build-host: missing output $BASE.$ext" >&2; exit 1; }
+done
+
+step "checks on the image"
+debugfs -R "cat /etc/rauc/ca.cert.pem" "$OUT_DIR/$BASE.ext4" >"$WORK/keyring.pem" 2>/dev/null
+cmp -s "$WORK/keyring.pem" "$REPO_DIR/yocto/meta-demo-ota/recipes-core/rauc/files/ca.cert.pem" \
+  || { echo "build-host: the image's RAUC keyring is not the demoOTA CA certificate" >&2; exit 1; }
+echo "ok  RAUC keyring /etc/rauc/ca.cert.pem is the demoOTA CA certificate"
+debugfs -R "cat /usr/lib/os-release" "$OUT_DIR/$BASE.ext4" >"$WORK/os-release" 2>/dev/null
+grep -qxF "VERSION=\"$VERSION\"" "$WORK/os-release" \
+  || { echo "build-host: os-release does not have VERSION=\"$VERSION\":" >&2; cat "$WORK/os-release" >&2; exit 1; }
+echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$WORK/os-release" | tr '\n' ' ')"
+
+step "build-info.json"
+(
+  cd "$OUT_DIR"
+  sha256sum -- * | jq -R 'split("  ") | {(.[1]): {sha256: .[0]}}' | jq -s 'add' >"$WORK/hashes.json"
+)
+jq -n --arg commit "$BUILD_COMMIT" --arg branch "$BRANCH" --arg kind "$BUILD_KIND" \
+  --arg version "$VERSION" --arg started "$STARTED" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg run "$RUN_URL" --arg instance "$INSTANCE_ID" --arg type "$INSTANCE_TYPE" \
+  --arg machine "$MACHINE" --arg image "$IMAGE" --slurpfile files "$WORK/hashes.json" \
+  '{commit: $commit, branch: $branch, build_kind: $kind, version: $version,
+    build_started: $started, build_time: $built, workflow_run: $run,
+    builder: {instance_id: $instance, instance_type: $type},
+    machine: $machine, image: $image, files: $files[0]}' >"$OUT_DIR/build-info.json"
+cat "$OUT_DIR/build-info.json"
+
+step "upload outputs to $OUT_S3/"
+timed outputs_up aws s3 cp --only-show-errors --recursive "$OUT_DIR/" "$OUT_S3/"
+
+# --- 6. Caches back (main builds only) --------------------------------------
+if [[ $BUILD_KIND == main ]]; then
+  step "caches to S3"
+  sync_up() {
+    aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/downloads/" "$CACHE_S3/downloads/"
+    aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/sstate-cache/" "$CACHE_S3/sstate-cache/"
+    # Fold a leftover write-ahead log into the DB file before copying it
+    python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("PRAGMA wal_checkpoint(TRUNCATE)")' \
+      "$BUILD_DIR/cache/hashserv.db"
+    aws s3 cp --only-show-errors "$BUILD_DIR/cache/hashserv.db" "$CACHE_S3/hashserv.db"
+  }
+  timed cache_up sync_up
+fi
+
+STEP="done"
