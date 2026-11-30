@@ -23,7 +23,7 @@ on:
 permissions: {}
 
 # One builder at a time across both kinds: the account's spot vCPU quota
-# (16) fits one 4xlarge. A running build is never cancelled; GitHub keeps
+# (8) fits one 2xlarge. A running build is never cancelled; GitHub keeps
 # at most one waiting run, and a newer one replaces it.
 concurrency:
   group: build

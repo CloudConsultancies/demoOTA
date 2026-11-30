@@ -248,7 +248,7 @@ resource "aws_iam_role" "build" {
   name               = each.value.role_name
   description        = "GitHub Actions, ${each.key == "main" ? "main" : "issue/* branches"} of ${var.github_owner}/${var.github_repository}: starts ${each.key} Yocto builders"
   assume_role_policy = data.aws_iam_policy_document.trust_build[each.key].json
-  # A cold build takes ~4 h; GitHub stops a job after 6 h
+  # A cold build can take up to the builder's 5 h limit; GitHub stops a job after 6 h
   max_session_duration = 21600
 
   depends_on = [aws_iam_openid_connect_provider.github]

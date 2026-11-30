@@ -88,13 +88,14 @@ variable "create_github_oidc_provider" {
 
 variable "build_instance_types" {
   description = <<-EOT
-    Instance types the build roles may launch (spot). One size (16 vCPUs),
+    Instance types the build roles may launch (spot). One size (8 vCPUs),
     several families for spot capacity; all offered in eu-north-1. The
-    account's spot vCPU quota (L-34B43A08) must allow 16 vCPUs.
+    account's spot vCPU quota (L-34B43A08) is 8: a raise to 16 was
+    denied on 2026-11-30 (#20), so 4xlarge builders cannot start.
     infra/build's default type must be one of them.
   EOT
   type        = list(string)
-  default     = ["c6i.4xlarge", "c7i.4xlarge", "c7a.4xlarge"]
+  default     = ["c6i.2xlarge", "c7i.2xlarge", "c7a.2xlarge"]
 }
 
 variable "ubuntu_ami_owner" {

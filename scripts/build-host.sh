@@ -14,6 +14,7 @@
 #   4. make image, as the unprivileged user builder (bitbake refuses root)
 #   5. checks on the image: RAUC keyring is our CA, os-release has the version
 #   6. outputs + build-info.json to <prefix>/<sha>/; main builds: caches back
+#      (also after a failed or timed-out make image, see step 4)
 #
 # Every run also writes runs/<instance ID>/build.log (re-uploaded every
 # minute while it runs) and, last, runs/<instance ID>/status.json with the
@@ -183,10 +184,64 @@ sync_down() {
 }
 timed cache_down sync_down
 
+# Main builds only: the caches back to S3, after the build, or after a
+# failed or timed-out one, so its finished tasks are not built again
+sync_up() {
+  aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/downloads/" "$CACHE_S3/downloads/"
+  aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/sstate-cache/" "$CACHE_S3/sstate-cache/"
+  local db=$BUILD_DIR/cache/hashserv.db
+  [[ -s $db ]] || return 0
+  # Fold a leftover write-ahead log into the DB file before copying it
+  python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("PRAGMA wal_checkpoint(TRUNCATE)")' "$db"
+  aws s3 cp --only-show-errors "$db" "$CACHE_S3/hashserv.db"
+}
+
 # --- 4. Build ---------------------------------------------------------------
+# The launcher's power-off at the time limit (5 h after boot) would lose
+# everything built so far. make image therefore gets the time until then,
+# minus RESERVE_MIN for the uploads, and is interrupted after that (SIGINT:
+# bitbake lets running tasks finish). A cold build on a 2xlarge (8 vCPUs,
+# the spot quota) can take that long; a main build then saves its sstate
+# and the next run finishes the rest.
+RESERVE_MIN=40
+build_budget() { # seconds left for make image
+  local now end usec
+  now=$(date +%s)
+  # Written by `shutdown -h +N` (systemd): the scheduled power-off
+  usec=$(sed -n 's/^USEC=//p' /run/systemd/shutdown/scheduled 2>/dev/null || true)
+  if [[ $usec =~ ^[0-9]+$ ]]; then
+    end=$((usec / 1000000))
+  else
+    end=$((now + 4 * 3600 + RESERVE_MIN * 60))
+  fi
+  echo $((end - RESERVE_MIN * 60 - now))
+}
+
 step "make image"
-timed build as_builder env KAS_WORK_DIR="$WORK" DL_DIR="$WORK/downloads" SSTATE_DIR="$WORK/sstate-cache" \
-  DEMO_OTA_VERSION="$VERSION" make -C "$REPO_DIR" image
+budget=$(build_budget)
+((budget > 600)) || { echo "build-host: only ${budget} s left before the time limit" >&2; exit 1; }
+echo "make image may run $((budget / 60)) min ($RESERVE_MIN min kept for the uploads before the time limit)"
+t0=$SECONDS
+build_rc=0
+as_builder env KAS_WORK_DIR="$WORK" DL_DIR="$WORK/downloads" SSTATE_DIR="$WORK/sstate-cache" \
+  DEMO_OTA_VERSION="$VERSION" timeout --signal=INT --kill-after=10m "$budget" \
+  make -C "$REPO_DIR" image || build_rc=$?
+SECONDS_OF[build]=$((SECONDS - t0))
+
+if ((build_rc != 0)); then
+  if ((build_rc == 124 || build_rc == 137)); then
+    echo "build-host: make image ran out of time ($((budget / 60)) min)" >&2
+  else
+    echo "build-host: make image failed (exit $build_rc)" >&2
+  fi
+  if [[ $BUILD_KIND == main ]]; then
+    step "caches to S3 (what was built so far)"
+    timed cache_up sync_up
+    echo "build-host: the caches hold the tasks that finished; a re-run continues from there" >&2
+  fi
+  STEP="make image"
+  exit "$build_rc"
+fi
 
 # --- 5. Checks and outputs --------------------------------------------------
 step "outputs"
@@ -229,14 +284,6 @@ timed outputs_up aws s3 cp --only-show-errors --recursive "$OUT_DIR/" "$OUT_S3/"
 # --- 6. Caches back (main builds only) --------------------------------------
 if [[ $BUILD_KIND == main ]]; then
   step "caches to S3"
-  sync_up() {
-    aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/downloads/" "$CACHE_S3/downloads/"
-    aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/sstate-cache/" "$CACHE_S3/sstate-cache/"
-    # Fold a leftover write-ahead log into the DB file before copying it
-    python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("PRAGMA wal_checkpoint(TRUNCATE)")' \
-      "$BUILD_DIR/cache/hashserv.db"
-    aws s3 cp --only-show-errors "$BUILD_DIR/cache/hashserv.db" "$CACHE_S3/hashserv.db"
-  }
   timed cache_up sync_up
 fi
 
