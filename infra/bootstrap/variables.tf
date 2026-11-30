@@ -88,10 +88,11 @@ variable "create_github_oidc_provider" {
 
 variable "build_instance_types" {
   description = <<-EOT
-    Instance types the build roles may launch (spot). One size (8 vCPUs),
-    several families for spot capacity; all offered in eu-north-1. The
-    account's spot vCPU quota (L-34B43A08) is 8: a raise to 16 was
-    denied on 2026-11-30 (#20), so 4xlarge builders cannot start.
+    Instance types the build roles may launch (on-demand: the AWS
+    Organization's SCP denies spot, #30). One size (8 vCPUs), several
+    families in case one is short of capacity; all offered in eu-north-1.
+    The account's on-demand vCPU quota (L-1216C47A, shared with
+    demoKubernetesCluster) is 8, so 4xlarge builders cannot start.
     infra/build's default type must be one of them.
   EOT
   type        = list(string)

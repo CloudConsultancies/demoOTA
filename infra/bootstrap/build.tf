@@ -1,11 +1,12 @@
 # ---------------------------------------------------------------------------
-# Build roles: GitHub Actions starts an ephemeral spot EC2 builder (#19).
+# Build roles: GitHub Actions starts an ephemeral on-demand EC2 builder
+# (#19; on-demand since #30, because the AWS Organization's SCP denies spot).
 #
 #   demo-ota-build         main only           main builds (cache read/write)
 #   demo-ota-build-branch  issue/* branches    branch builds (cache read only)
 #
 # Each role may only:
-# - launch spot instances of the allowed types from its own launch
+# - launch on-demand instances of the allowed types from its own launch
 #   template (tagged BuildKind=<kind> by infra/build), with its own host
 #   instance profile, in the default VPC, from a Canonical AMI;
 # - terminate (and read the console of) its own kind's instances;
@@ -43,10 +44,6 @@ locals {
   artifacts_bucket_arn = "arn:aws:s3:::${var.name_prefix}-artifacts-${local.account_id}"
 
   ec2_arn = "arn:aws:ec2:${var.region}:${local.account_id}"
-
-  # Account-wide; EC2 needs it for spot requests. Created by EC2 on first
-  # use, never managed (or deleted) by Terraform.
-  spot_service_linked_role_arn = "arn:aws:iam::${local.account_id}:role/aws-service-role/spot.amazonaws.com/AWSServiceRoleForEC2Spot"
 }
 
 data "aws_iam_policy_document" "trust_build" {
@@ -92,10 +89,10 @@ data "aws_iam_policy_document" "build" {
     }
   }
 
-  # The instance: spot, an allowed type, this kind's instance profile, and
+  # The instance: on-demand, an allowed type, this kind's instance profile, and
   # the tags in the request (make build-remote passes them explicitly)
   statement {
-    sid       = "RunSpotBuilder"
+    sid       = "RunOnDemandBuilder"
     actions   = ["ec2:RunInstances"]
     resources = ["${local.ec2_arn}:instance/*"]
     condition {
@@ -106,7 +103,7 @@ data "aws_iam_policy_document" "build" {
     condition {
       test     = "StringEquals"
       variable = "ec2:InstanceMarketType"
-      values   = ["spot"]
+      values   = ["on-demand"]
     }
     condition {
       test     = "ArnEquals"
@@ -133,7 +130,6 @@ data "aws_iam_policy_document" "build" {
     resources = [
       "${local.ec2_arn}:volume/*",
       "${local.ec2_arn}:network-interface/*",
-      "${local.ec2_arn}:spot-instances-request/*",
       "${local.ec2_arn}:subnet/*",
     ]
   }
@@ -168,7 +164,6 @@ data "aws_iam_policy_document" "build" {
       "${local.ec2_arn}:instance/*",
       "${local.ec2_arn}:volume/*",
       "${local.ec2_arn}:network-interface/*",
-      "${local.ec2_arn}:spot-instances-request/*",
     ]
     condition {
       test     = "StringEquals"
@@ -185,17 +180,6 @@ data "aws_iam_policy_document" "build" {
       test     = "StringEquals"
       variable = "iam:PassedToService"
       values   = ["ec2.amazonaws.com"]
-    }
-  }
-
-  statement {
-    sid       = "SpotServiceLinkedRole"
-    actions   = ["iam:CreateServiceLinkedRole"]
-    resources = [local.spot_service_linked_role_arn]
-    condition {
-      test     = "StringEquals"
-      variable = "iam:AWSServiceName"
-      values   = ["spot.amazonaws.com"]
     }
   }
 
