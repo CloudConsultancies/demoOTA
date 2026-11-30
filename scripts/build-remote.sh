@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start one Yocto build on an ephemeral spot builder (infra/build), stream
+# Start one Yocto build on an ephemeral on-demand builder (infra/build), stream
 # its log, wait for it to end and exit with the build's exit code.
 # Run on the GitHub runner by make build-remote, with the build role of the
 # same kind (demo-ota-build or demo-ota-build-branch).
@@ -15,8 +15,8 @@
 #
 # The builder writes <prefix>/<sha>/runs/<instance ID>/build.log while it
 # runs and status.json when it ends (scripts/build-host.sh). No status.json
-# after the instance has gone means it was interrupted (spot) or hit the
-# time limit; the console output and the state reason are shown then.
+# after the instance has gone means it hit the time limit or the launcher
+# failed; the console output and the state reason are shown then.
 set -euo pipefail
 
 kind=${1:-}
@@ -34,8 +34,8 @@ run_url=""
 [[ -n ${GITHUB_RUN_ID:-} ]] && run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "BUILD_COMMIT must be a full commit SHA, not '$commit'." >&2; exit 2; }
 
-# Allowed by the build roles (bootstrap: build_instance_types), tried in
-# this order when spot capacity is short
+# Allowed by the build roles (bootstrap: build_instance_types), cheapest
+# first, tried in this order when on-demand capacity is short
 instance_types=(c6i.2xlarge c7i.2xlarge c7a.2xlarge)
 poll=30
 
@@ -57,7 +57,7 @@ tag_spec=$(jq -nc --arg kind "$kind" --arg name "$template" --arg commit "$commi
 
 instance=""
 for type in "${instance_types[@]}"; do
-  echo "Starting a $kind builder ($type, spot) for $commit ..."
+  echo "Starting a $kind builder ($type, on-demand) for $commit ..."
   if out=$(ec2 run-instances --launch-template "LaunchTemplateName=$template" \
       --instance-type "$type" --tag-specifications "$tag_spec" \
       --query 'Instances[0].InstanceId' --output text 2>&1); then
@@ -66,15 +66,15 @@ for type in "${instance_types[@]}"; do
   fi
   echo "$out" >&2
   case $out in
-    *InsufficientInstanceCapacity*|*capacity-not-available*|*SpotMaxPriceTooLow*|*Unsupported*)
-      echo "No spot capacity for $type, trying the next type." >&2 ;;
-    *MaxSpotInstanceCountExceeded*|*VcpuLimitExceeded*)
-      echo "Spot vCPU quota reached (L-34B43A08, shared account-wide): another builder or demoKubernetesCluster spot nodes are using it (8 vCPUs in all)." >&2
+    *InsufficientInstanceCapacity*|*Unsupported*)
+      echo "No on-demand capacity for $type, trying the next type." >&2 ;;
+    *VcpuLimitExceeded*|*InstanceLimitExceeded*)
+      echo "On-demand vCPU quota reached (L-1216C47A, 8 vCPUs, shared with demoKubernetesCluster): another builder or demoKubernetesCluster instances are using it." >&2
       exit 1 ;;
     *) exit 1 ;;
   esac
 done
-[[ -n $instance ]] || { echo "No spot capacity for any of: ${instance_types[*]}" >&2; exit 1; }
+[[ -n $instance ]] || { echo "No on-demand capacity for any of: ${instance_types[*]}" >&2; exit 1; }
 echo "Builder $instance ($type) started."
 
 run_key="$prefix/$commit/runs/$instance"
@@ -116,7 +116,7 @@ status=$(mktemp)
 if ! s3api get-object --bucket "$bucket" --key "$run_key/status.json" "$status" >/dev/null 2>&1; then
   reason=$(ec2 describe-instances --instance-ids "$instance" \
     --query 'Reservations[0].Instances[0].StateReason.Message' --output text 2>/dev/null || true)
-  echo "::error::The builder ended without a result (state reason: ${reason:-unknown}): spot interruption, time limit or launcher error."
+  echo "::error::The builder ended without a result (state reason: ${reason:-unknown}): time limit or launcher error."
   echo "--- console output of $instance ---"
   ec2 get-console-output --instance-id "$instance" --latest --query Output --output text 2>/dev/null \
     || echo "(no console output)"

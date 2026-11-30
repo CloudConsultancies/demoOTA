@@ -201,7 +201,7 @@ sync_up() {
 # everything built so far. make image therefore gets the time until then,
 # minus RESERVE_MIN for the uploads, and is interrupted after that (SIGINT:
 # bitbake lets running tasks finish). A cold build on a 2xlarge (8 vCPUs,
-# the spot quota) can take that long; a main build then saves its sstate
+# the on-demand quota) can take that long; a main build then saves its sstate
 # and the next run finishes the rest.
 RESERVE_MIN=40
 build_budget() { # seconds left for make image
