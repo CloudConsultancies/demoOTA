@@ -202,9 +202,9 @@ sync_up() {
 # The launcher's power-off at the time limit (5 h after boot) would lose
 # everything built so far. make image therefore gets the time until then,
 # minus RESERVE_MIN for the uploads, and is interrupted after that (SIGINT:
-# bitbake lets running tasks finish). A cold build on a 2xlarge (8 vCPUs,
-# the on-demand quota) can take that long; a main build then saves its sstate
-# and the next run finishes the rest.
+# bitbake lets running tasks finish). A safety net: a cold build doesn't
+# normally come near the limit (106 min on 8 vCPUs, #33). If it does, a main
+# build still saves its sstate and the next run finishes the rest.
 RESERVE_MIN=40
 build_budget() { # seconds left for make image
   local now end usec

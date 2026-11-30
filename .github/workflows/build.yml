@@ -22,8 +22,9 @@ on:
 
 permissions: {}
 
-# One builder at a time across both kinds: the account's on-demand vCPU
-# quota (8) fits one 2xlarge. A running build is never cancelled; GitHub keeps
+# One builder at a time across both kinds: a builder is a 4xlarge (16 vCPUs),
+# and the account's on-demand vCPU quota (24, shared with
+# demoKubernetesCluster) doesn't fit two. A running build is never cancelled; GitHub keeps
 # at most one waiting run, and a newer one replaces it.
 concurrency:
   group: build
