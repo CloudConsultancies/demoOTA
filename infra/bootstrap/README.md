@@ -259,6 +259,20 @@ sections refer to `budget_limit_usd`. To change it, change the default in
    it stays as it is: the outer net above demoOTA's cap. The cap was meant
    to replace it (#35); it doesn't, because the limit is the account's, not
    demoOTA's.
+
+   Its optional **early controls** act on AWS's estimate, not on actual
+   spend: about 7 days before the estimated limit date, *Stop new resource
+   launches* puts an AWS-managed SCP on the account that denies
+   `ec2:RunInstances` and other creates for both projects (*Pause idle
+   resources* and *Pause top cost drivers* follow at about 5 and 4 days).
+   The estimate counts the resources running at the time, so a running
+   builder can push it far above the limit: on 2026-12-01, $0.96 of actual
+   spend with a builder running was estimated at about $776 and launches
+   were blocked. AWS lifted the block once it recalculated after the
+   builder had stopped. If a build is blocked that way, wait for the
+   recalculation, or clear *Stop new resource launches* under *Edit spend
+   limit* (settings.aws.com, console only). See
+   [Create a spend limit](https://docs.aws.amazon.com/accounts/latest/reference/create-spend-limit.html).
 3. **Builders stop themselves** after 5 h, and CI tears each one down
    after its build ([infra/build](../build/README.md)).
 4. **Teardown after each demo.** Cloud resources exist only for a demo
