@@ -150,11 +150,12 @@ AWS. The bundle moves between the jobs of the *Build* workflow
    `/work/build/throwaway-signing/`. The bundle recipe `demo-ota-bundle`
    (compatible `demo-ota-rpi4`, version = image version, verity format,
    the ext4 rootfs of `demo-ota-image`) signs with it. The bundle goes to
-   S3 under `<builds|branches>/<sha>/unsigned/`. The key is never uploaded
+   S3 as `<builds|branches>/<stamp>/unsigned/demo-ota-rpi4-bundle-UNSIGNED_<stamp>.raucb`
+   (names: [infra/build](../infra/build/README.md#what-ends-up-in-s3)). The key is never uploaded
    and goes away with the instance.
 2. **Job `build`** (no environment, build role of its kind). It runs
    `make signing-key-absent`. `make bundle-fetch` downloads the bundle and
-   `build-info.json` and checks the bundle's SHA-256. `make
+   build-info file and checks the bundle's SHA-256. `make
    bundle-check-unsigned` checks that the manifest has the devices'
    compatible string and the build's version, and that the committed CA
    keyring **refuses** the throwaway signature. For a main build it passes
@@ -170,12 +171,13 @@ AWS. The bundle moves between the jobs of the *Build* workflow
    workspace or the artifact.
 4. **Job `publish`** (no environment, role `demo-ota-build`). It runs `make
    signing-key-absent`, then `make bundle-upload`. That target fetches
-   `build-info.json` from S3 again, checks the signed bundle against the CA
-   keyring once more and uploads it to `builds/<sha>/`. It then adds the
-   bundle's SHA-256 and a `signed_bundle` entry (signer, time, workflow run)
-   to `build-info.json`. The role may write only these two kinds of object.
-   The bucket is versioned, so the builder's original `build-info.json`
-   stays as an older version.
+   build-info file from S3 again, checks the signed bundle against the CA
+   keyring once more and uploads it to `builds/<stamp>/` as
+   `demo-ota-rpi4-bundle_<stamp>.raucb`. It then adds the bundle's SHA-256
+   and a `signed_bundle` entry (signer, time, workflow run) to the build-info
+   file. The role may write only these two kinds of object; the `UNSIGNED`
+   name doesn't match them. The bucket is versioned, so the builder's
+   original build-info file stays as an older version.
 
 Branch builds stop after step 2: the `release` environment accepts only
 `main`, so a branch never gets a bundle that devices install.

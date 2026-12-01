@@ -20,8 +20,8 @@ State: `s3://demo-ota-tfstate-<account ID>/build/terraform.tfstate`.
 | Launch template | `demo-ota-build` (tag `BuildKind=main`) | `demo-ota-build-branch` (tag `BuildKind=branch`) |
 | Instance profile | `demo-ota-build-host` | `demo-ota-build-host-branch` |
 | Yocto cache (`demo-ota-cache-*`) | read and write | **read only** (writes explicitly denied) |
-| Outputs and log (`demo-ota-artifacts-*`) | `builds/<sha>/` | `branches/<sha>/`, expire after 7 days |
-| RAUC bundle | throwaway-signed under `unsigned/`, re-signed with the release key and uploaded to `builds/<sha>/` | throwaway-signed under `unsigned/` only; the `release` environment refuses branches |
+| Outputs and log (`demo-ota-artifacts-*`) | `builds/<stamp>/` | `branches/<stamp>/`, expire after 7 days |
+| RAUC bundle | throwaway-signed under `unsigned/`, re-signed with the release key and uploaded to `builds/<stamp>/` | throwaway-signed under `unsigned/` only; the `release` environment refuses branches |
 
 **Why branch builds can't write the cache:** branch code is unreviewed.
 Whatever it writes into the sstate cache, later `main` builds reuse
@@ -119,7 +119,9 @@ and a newer one replaces it.
 4. `make build-remote BUILD_KIND=<kind>`
    ([scripts/build-remote.sh](../../scripts/build-remote.sh)) starts an
    on-demand builder from the kind's launch template, with the tags
-   `BuildCommit`, `BuildBranch` and `BuildRun` (the workflow run URL).
+   `BuildCommit`, `BuildStamp` (the output folder name, see
+   [What ends up in S3](#what-ends-up-in-s3)), `BuildBranch` and `BuildRun`
+   (the workflow run URL).
    When on-demand capacity for a type is short
    (`InsufficientInstanceCapacity`) it tries the next one, cheapest
    first: c6i, then c7i, then c7a.4xlarge.
@@ -127,7 +129,8 @@ and a newer one replaces it.
    [scripts/build-host.sh](../../scripts/build-host.sh) at that commit. It:
    1. installs the Yocto host packages, the AWS CLI (snap) and kas at the
       version pinned in the Makefile (`make kas-version`);
-   2. clones this repository at the commit into `/work/demoOTA`;
+   2. clones this repository at the commit into `/work/demoOTA`, and
+      stops unless the `BuildStamp` tag is the commit's stamp;
    3. **branch builds:** tries one write to the cache and stops unless S3
       denies it, so a wrong host role can't go unnoticed;
    4. syncs `downloads/`, `sstate-cache/` and `hashserv.db` (bitbake's
@@ -144,23 +147,23 @@ and a newer one replaces it.
    7. checks the image: `/etc/rauc/ca.cert.pem` in the ext4 rootfs is the
       committed CA certificate, and os-release has the version (see
       [Version](#version));
-   8. uploads the outputs and `build-info.json`; the bundle goes under
-      `unsigned/`.
+   8. uploads the outputs and the build-info file under their published
+      names; the bundle goes under `unsigned/`.
 6. Meanwhile `build-remote` prints the build log into the workflow log as
    the builder uploads it (about every minute). When the instance has
    terminated, it reads `status.json`, writes the job summary (kind,
    version, S3 location, step times) and exits with the build's exit code.
 7. `make build-host-down BUILD_KIND=<kind>` runs next, also after a
    failure or a cancel.
-8. `make bundle-fetch` downloads the throwaway-signed bundle and
-   `build-info.json` and checks the bundle's SHA-256 against it.
+8. `make bundle-fetch` downloads the throwaway-signed bundle and the
+   build-info file and checks the bundle's SHA-256 against it.
    `make bundle-check-unsigned` checks that the bundle carries the
    devices' compatible string (`demo-ota-rpi4`) and the build's version,
    and that the CA keyring refuses its signature.
 9. **Main builds only:** the job `sign` (environment `release`, no AWS)
    re-signs the bundle with the release key, and the job `publish` (role
-   `demo-ota-build`) uploads it to `builds/<sha>/` and adds it to
-   `build-info.json`. See [docs/signing.md](../../docs/signing.md#how-ci-signs).
+   `demo-ota-build`) uploads it to `builds/<stamp>/` and adds it to the
+   build-info file. See [docs/signing.md](../../docs/signing.md#how-ci-signs).
 
 If the builder disappears without a `status.json` (the time limit, a
 launcher error), `build-remote` fails and shows the state
@@ -181,16 +184,28 @@ The image check requires both.
 
 ### What ends up in S3
 
-Under `s3://demo-ota-artifacts-<account ID>/<builds|branches>/<sha>/`:
+Under `s3://demo-ota-artifacts-<account ID>/<builds|branches>/<stamp>/`.
+
+The **stamp** is the commit's committer date in UTC and its short SHA,
+plus `-branch` for branch builds, for example `2026-12-01_1432Z_e36c315`.
+The folders sort by date in the S3 console. The stamp depends only on the
+commit, so every job works out the same names on its own:
+[scripts/build-stamp.sh](../../scripts/build-stamp.sh) defines them, and
+`make build-stamp BUILD_KIND=<kind>` prints the stamp of `BUILD_COMMIT`
+(default `HEAD`).
+
+Every file is named `demo-ota-rpi4-<what>_<stamp>.<ext>`. A file passed on
+alone still says what it is and which build it comes from. Yocto's own
+deploy name of each file is kept in the build-info file.
 
 | Object | Content |
 |---|---|
-| `demo-ota-image-raspberrypi4-64.rootfs.wic.bz2`, `.wic.bmap` | SD card image and its block map (flash with `bmaptool`) |
-| `demo-ota-image-raspberrypi4-64.rootfs.ext4` | rootfs slot image, input of the RAUC bundle |
-| `unsigned/demo-ota-bundle-raspberrypi4-64.raucb` | RAUC bundle signed with the build's throwaway key: no device installs it |
-| `demo-ota-bundle-raspberrypi4-64.raucb` | **main builds only:** the same bundle signed with the release key (job `publish`) |
-| `demo-ota-image-raspberrypi4-64.rootfs.manifest` and the other `rootfs.*` files of the deploy directory | package list, SPDX |
-| `build-info.json` | commit, branch, build kind, version, build time, workflow run, builder, SHA-256 of every output. The job `publish` adds the signed bundle's hash and `signed_bundle` (signer, time, workflow run); the bucket keeps the builder's version as an older version |
+| `demo-ota-rpi4-sdcard_<stamp>.wic.bz2`, `.wic.bmap` | SD card image and its block map (same base name, so `bmaptool` finds the map) |
+| `demo-ota-rpi4-rootfs_<stamp>.ext4` | rootfs slot image, input of the RAUC bundle |
+| `unsigned/demo-ota-rpi4-bundle-UNSIGNED_<stamp>.raucb` | RAUC bundle signed with the build's throwaway key: no device installs it |
+| `demo-ota-rpi4-bundle_<stamp>.raucb` | **main builds only:** the same bundle signed with the release key (job `publish`) |
+| `demo-ota-rpi4-rootfs_<stamp>.manifest`, `.spdx.tar.zst` and the other `rootfs.*` files of the deploy directory | package list, SPDX |
+| `demo-ota-rpi4-build-info_<stamp>.json` | commit, branch, build kind, version, stamp, output folder, build time, workflow run, builder, and for every output its SHA-256 and Yocto deploy name. The job `publish` adds the signed bundle's hash and `signed_bundle` (signer, time, workflow run); the bucket keeps the builder's version as an older version |
 | `runs/<instance ID>/build.log`, `status.json` | log and result of each run (exit code, failed step, seconds per step) |
 
 The outputs of a later build of the same commit replace those of an
@@ -219,9 +234,10 @@ so CI can't widen them. Each role may:
   its own `BuildKind`;
 - read and list its own prefix in the artifacts bucket (`builds/` or
   `branches/`), to fetch the log and outputs;
-- **`demo-ota-build` only:** write `builds/*/demo-ota-bundle-*.raucb` and
-  `builds/*/build-info.json`, to publish the bundle signed with the
-  release key. Nothing else in the bucket;
+- **`demo-ota-build` only:** write `builds/*/demo-ota-rpi4-bundle_*.raucb`
+  and `builds/*/demo-ota-rpi4-build-info_*.json`, to publish the bundle
+  signed with the release key. Nothing else in the bucket: the
+  throwaway-signed `...-bundle-UNSIGNED_*` doesn't match;
 - describe EC2 resources.
 
 The roles have **no** cache access. Only the host uses the cache. Their
