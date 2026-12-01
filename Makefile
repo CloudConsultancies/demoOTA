@@ -64,6 +64,35 @@ bootstrap-github-vars: ## Store the bootstrap outputs as GitHub repository varia
 	  | while read -r key value; do gh variable set "$$key" --body "$$value"; done
 	gh variable list
 
+# --- Cost cap (budget action of the bootstrap) ------------------------------
+# A human with the bootstrap profile; CI can't lift the freeze
+# (DenyChangingBootstrap). See infra/bootstrap/README.md "Cost cap".
+BUDGET_NAME ?= demo-ota-monthly
+BUDGET_AWS   = AWS_PROFILE=$(BOOTSTRAP_PROFILE) aws budgets --region us-east-1
+BUDGET_ACCT  = $(shell AWS_PROFILE=$(BOOTSTRAP_PROFILE) aws sts get-caller-identity --query Account --output text)
+
+.PHONY: budget-status
+budget-status: ## Show the budget's spend and whether the freeze is in effect (read-only)
+	@acct=$(BUDGET_ACCT); \
+	$(BUDGET_AWS) describe-budget --account-id $$acct --budget-name $(BUDGET_NAME) \
+	  --query 'Budget.{limit:BudgetLimit.Amount,actual:CalculatedSpend.ActualSpend.Amount,forecast:CalculatedSpend.ForecastedSpend.Amount}' --output table; \
+	$(BUDGET_AWS) describe-budget-actions-for-budget --account-id $$acct --budget-name $(BUDGET_NAME) \
+	  --query 'Actions[].{action:ActionId,status:Status,roles:join(`, `,Definition.IamActionDefinition.Roles)}' --output table
+
+# Reverses the action: Budgets detaches the freeze policy again. Run it
+# after raising budget_limit_usd (bootstrap-apply) or once a new month
+# has brought the spend back under the limit.
+.PHONY: budget-reset
+budget-reset: ## Lift the freeze: reverse the budget action (detaches the deny policy)
+	@set -euo pipefail; acct=$(BUDGET_ACCT); \
+	read -r id status < <($(BUDGET_AWS) describe-budget-actions-for-budget --account-id $$acct \
+	  --budget-name $(BUDGET_NAME) --query 'Actions[0].[ActionId,Status]' --output text); \
+	if [ "$$status" = STANDBY ]; then echo "Budget action $$id is in STANDBY: no freeze to lift."; exit 0; fi; \
+	echo "Reversing budget action $$id (status $$status)"; \
+	$(BUDGET_AWS) execute-budget-action --account-id $$acct --budget-name $(BUDGET_NAME) \
+	  --action-id $$id --execution-type REVERSE_BUDGET_ACTION --output text >/dev/null; \
+	sleep 5; $(MAKE) --no-print-directory budget-status
+
 # --- Infrastructure stacks (planned and applied by CI) ---------------------
 # CI calls these with the OIDC role credentials in the environment and
 # AWS_TFSTATE_BUCKET set from the repository variable. Locally, run them

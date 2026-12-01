@@ -112,9 +112,33 @@ variable "ubuntu_ami_owner" {
 }
 
 variable "budget_limit_usd" {
-  description = "Monthly budget for costs tagged Project=demoOTA, in USD"
+  description = <<-EOT
+    demoOTA's monthly cost cap in USD. Alerts at 50 % and 80 %; at 100 %
+    of actual costs the budget action freezes demoOTA's CI roles
+    (budget.tf). The amount is stated in README.md; refer to this
+    variable elsewhere.
+  EOT
   type        = number
-  default     = 10
+  default     = 70
+
+  validation {
+    condition     = var.budget_limit_usd > 0
+    error_message = "budget_limit_usd must be a positive amount."
+  }
+}
+
+variable "budget_filter_by_tag" {
+  description = <<-EOT
+    true: the budget counts only costs tagged Project=demoOTA. Needs
+    Project to be an active cost allocation tag, which only the
+    Organization's management account can do (README.md); before that
+    the budget sees $0 and the cap never fires.
+    false: the budget counts the whole account's costs
+    (demoKubernetesCluster's too); the action still touches only
+    demoOTA's roles.
+  EOT
+  type        = bool
+  default     = false
 }
 
 variable "budget_email" {

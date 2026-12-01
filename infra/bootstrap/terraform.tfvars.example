@@ -5,4 +5,7 @@ budget_email = "you@example.com"
 # Set false only in an account where another stack owns it. See README.md.
 # create_github_oidc_provider = true
 
-# budget_limit_usd = 10
+# Cost cap: the default of budget_limit_usd is the agreed amount (README.md).
+# budget_limit_usd = <USD per month>
+# true once Project is an active cost allocation tag (README.md)
+# budget_filter_by_tag = false

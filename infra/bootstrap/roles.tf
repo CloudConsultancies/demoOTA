@@ -291,6 +291,9 @@ data "aws_iam_policy_document" "demo_scope" {
       local.apply_role_arn,
       local.boundary_arn,
       local.budget_arn,
+      local.budget_actions_arn, # also ExecuteBudgetAction: CI can't lift the freeze
+      local.budget_action_role_arn,
+      local.freeze_policy_arn,
       local.github_oidc_provider_arn,
     ], local.build_role_arns)
   }
