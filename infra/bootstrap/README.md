@@ -273,6 +273,10 @@ sections refer to `budget_limit_usd`. To change it, change the default in
   freeze can come early. It still touches only demoOTA's roles. Once
   `Project` is an active cost allocation tag (next section), set
   `budget_filter_by_tag = true` in `terraform.tfvars` and apply.
+  Changing the flag **replaces** the budget and its action: the AWS
+  provider doesn't remove a dropped `cost_filter` in place (aws v6.74),
+  so a `terraform_data` holding the flag triggers the replacement. Lift
+  any freeze (`make budget-reset`) before changing it.
 - **Usage before credits.** Credits and refunds are left out, so the cap
   counts usage while the account still has credits (which otherwise
   cancel the costs out and show $0).
@@ -289,7 +293,10 @@ everything except:
 
 - reads (`Describe*`, `Get*`, `List*`) and deletes (`Delete*`) in the
   services demoOTA uses (`s3`, `iam`, `sts`, `budgets`, `ce` and
-  `named_services`);
+  `named_services`). Combinations without any action (such as
+  `sts:List*`) are left out (`freeze_no_such_actions` in
+  [budget.tf](budget.tf)); `make bootstrap-validate` reports a new one
+  as `INVALID_ACTION`;
 - teardown actions: `ec2:TerminateInstances`, `ec2:Revoke*`,
   `ec2:Detach*`, `ec2:Disassociate*`, `iam:Detach*`, `iam:Remove*`;
 - anything on the Terraform state objects (`demo-ota-tfstate-<acct>/*`),

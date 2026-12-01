@@ -34,6 +34,26 @@ locals {
   # Services whose reads and deletes stay allowed while frozen: those
   # demoOTA uses (var.named_services) plus the global ones
   freeze_services = distinct(concat(["s3", "iam", "sts", "budgets", "ce"], var.named_services))
+  freeze_verbs    = ["Describe", "Get", "List", "Delete"]
+  # Combinations without any action: IAM Access Analyzer reports them as
+  # INVALID_ACTION (make bootstrap-validate). Add one here when a new
+  # service in named_services lacks a verb.
+  freeze_no_such_actions = [
+    "sts:Describe", "sts:List", "sts:Delete", "iam:Describe", "budgets:Get",
+    "sqs:Describe", "sns:Describe", "lambda:Describe",
+  ]
+  freeze_allowed = [
+    for pair in setproduct(local.freeze_services, local.freeze_verbs) :
+    "${pair[0]}:${pair[1]}*" if !contains(local.freeze_no_such_actions, "${pair[0]}:${pair[1]}")
+  ]
+}
+
+# The AWS provider doesn't remove a cost_filter that the configuration
+# drops (aws v6.74: no diff), so turning the tag filter off would leave it
+# in place and the budget at $0. A change of budget_filter_by_tag replaces
+# the budget instead (and its action, which AWS deletes with the budget).
+resource "terraform_data" "budget_filter" {
+  input = var.budget_filter_by_tag
 }
 
 resource "aws_budgets_budget" "demo" {
@@ -75,6 +95,10 @@ resource "aws_budgets_budget" "demo" {
       subscriber_email_addresses = [var.budget_email]
     }
   }
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.budget_filter]
+  }
 }
 
 # --- The freeze policy -----------------------------------------------------
@@ -84,10 +108,7 @@ data "aws_iam_policy_document" "budget_freeze" {
     sid    = "FreezeDemoOta"
     effect = "Deny"
     not_actions = concat(
-      flatten([
-        for svc in local.freeze_services :
-        ["${svc}:Describe*", "${svc}:Get*", "${svc}:List*", "${svc}:Delete*"]
-      ]),
+      local.freeze_allowed,
       [
         # Teardown of running builders and of Terraform-managed resources
         "ec2:TerminateInstances",
@@ -193,4 +214,8 @@ resource "aws_budgets_budget_action" "freeze" {
     aws_iam_role.build,
     aws_iam_role_policy.budget_action,
   ]
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.budget_filter]
+  }
 }

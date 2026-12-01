@@ -32,9 +32,12 @@ bootstrap-init: ## terraform init of the bootstrap (S3 backend, or local with th
 # The plan is saved (tfplan, git-ignored) and bootstrap-apply applies
 # exactly that plan, nothing re-planned. Terraform refuses a saved plan
 # that is stale (state changed since), so re-run bootstrap-plan then.
+# BOOTSTRAP_PLAN_ARGS passes extra plan options, for example
+# BOOTSTRAP_PLAN_ARGS=-replace=aws_budgets_budget.demo
+BOOTSTRAP_PLAN_ARGS ?=
 .PHONY: bootstrap-plan
-bootstrap-plan: ## terraform plan of the bootstrap, saved for bootstrap-apply
-	$(BOOTSTRAP_TF) plan -out=tfplan
+bootstrap-plan: ## terraform plan of the bootstrap, saved for bootstrap-apply (BOOTSTRAP_PLAN_ARGS: extra options)
+	$(BOOTSTRAP_TF) plan -out=tfplan $(BOOTSTRAP_PLAN_ARGS)
 
 .PHONY: bootstrap-validate
 bootstrap-validate: ## Check the saved plan's IAM policies with IAM Access Analyzer (read-only)
