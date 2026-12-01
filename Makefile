@@ -241,6 +241,13 @@ build-kind: ## Print the build kind of REF (refs/heads/main: main, refs/heads/is
 	  *) echo "No builds for '$(REF)': only main (main builds) and issue/* branches (branch builds)." >&2; exit 1 ;; \
 	esac
 
+# Main builds started by a push wait for the Infra run of the same commit
+# (launch templates applied first). Needs GH_TOKEN (actions: read) and
+# GITHUB_EVENT_NAME; any other event returns at once. No AWS access.
+.PHONY: build-wait-infra
+build-wait-infra: ## Wait for the Infra run of BUILD_COMMIT (push builds only); fail if it failed
+	scripts/wait-infra.sh
+
 # Needs the build role of BUILD_KIND (CI) and AWS_ARTIFACTS_BUCKET. The
 # commit (BUILD_COMMIT, default HEAD) must be pushed: the builder fetches
 # it from GitHub. CI then always runs build-host-down.
