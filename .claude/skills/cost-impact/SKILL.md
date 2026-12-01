@@ -83,7 +83,7 @@ Region: <region>. Prices: Infracost estimate on this PR (commit <sha>) and/or <p
 
 | Resource | Pricing model | Per demo run | Per month if left running | Always on? | Removed by |
 |---|---|---|---|---|---|
-| EC2 build host (c6i.2xlarge on-demand) | on-demand, per second | ~$0.36 (1 h at $0.364/h) | ~$266 | no, terminated after build | `make build-host-down`, instance self-terminates |
+| EC2 build host (c6i.4xlarge on-demand) | on-demand, per second | ~$0.73 (1 h at $0.728/h) | ~$531 | no, terminated after build | `make build-host-down`, instance self-terminates |
 | S3 cache bucket (~20 GB) | storage + requests | < $0.01 | ~$0.50 | yes, by design (agreed in #N) | lifecycle rule; `make infra-destroy` |
 
 **Total:** ~$X per demo run, ~$Y per month for what stays between demos.

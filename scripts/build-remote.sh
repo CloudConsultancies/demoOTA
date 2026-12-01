@@ -36,7 +36,7 @@ run_url=""
 
 # Allowed by the build roles (bootstrap: build_instance_types), cheapest
 # first, tried in this order when on-demand capacity is short
-instance_types=(c6i.2xlarge c7i.2xlarge c7a.2xlarge)
+instance_types=(c6i.4xlarge c7i.4xlarge c7a.4xlarge)
 poll=30
 
 ec2() { aws ec2 --region "$region" "$@"; }
@@ -69,7 +69,7 @@ for type in "${instance_types[@]}"; do
     *InsufficientInstanceCapacity*|*Unsupported*)
       echo "No on-demand capacity for $type, trying the next type." >&2 ;;
     *VcpuLimitExceeded*|*InstanceLimitExceeded*)
-      echo "On-demand vCPU quota reached (L-1216C47A, 8 vCPUs, shared with demoKubernetesCluster): another builder or demoKubernetesCluster instances are using it." >&2
+      echo "On-demand vCPU quota reached (L-1216C47A, 24 vCPUs, shared with demoKubernetesCluster): a builder needs 16, and another builder or demoKubernetesCluster instances are using more than 8." >&2
       exit 1 ;;
     *) exit 1 ;;
   esac

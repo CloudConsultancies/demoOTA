@@ -30,7 +30,7 @@ variable "instance_type" {
     one must be in that list.
   EOT
   type        = string
-  default     = "c6i.2xlarge"
+  default     = "c6i.4xlarge"
 }
 
 variable "root_volume_gb" {
