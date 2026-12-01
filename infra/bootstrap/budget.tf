@@ -141,7 +141,9 @@ data "aws_iam_policy_document" "trust_budget_action" {
       type        = "Service"
       identifiers = ["budgets.amazonaws.com"]
     }
-    # Only this account's demoOTA budget (confused deputy)
+    # Only this account's demoOTA budget (confused deputy). Budgets checks
+    # the role while it creates the action, before the action has an ID,
+    # so the budget's own ARN is allowed as well as its actions.
     condition {
       test     = "StringEquals"
       variable = "aws:SourceAccount"
@@ -150,7 +152,10 @@ data "aws_iam_policy_document" "trust_budget_action" {
     condition {
       test     = "ArnLike"
       variable = "aws:SourceArn"
-      values   = [local.budget_actions_arn]
+      values = [
+        "arn:aws:budgets::${local.account_id}:budget/${local.budget_name}",
+        "arn:aws:budgets::${local.account_id}:budget/${local.budget_name}/*",
+      ]
     }
   }
 }
