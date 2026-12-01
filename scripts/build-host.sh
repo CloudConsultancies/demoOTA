@@ -11,11 +11,13 @@
 #   1. host packages, AWS CLI, kas (version pinned in the Makefile)
 #   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
 #   3. caches from S3 into /work (downloads, sstate, hash equivalence DB)
-#   4. make image, as the unprivileged user builder (bitbake refuses root);
+#   4. a throwaway signing key for the bundle (never uploaded), then
+#      make image (image and bundle), as the unprivileged user builder (bitbake refuses root);
 #      main builds then sync the caches back right away (also after a failed
 #      or timed-out make image), so a later failing step can't lose them
 #   5. checks on the image: RAUC keyring is our CA, os-release has the version
-#   6. outputs + build-info.json to <prefix>/<sha>/
+#   6. outputs + build-info.json to <prefix>/<sha>/, the throwaway-signed
+#      bundle under <prefix>/<sha>/unsigned/ (CI re-signs main builds)
 #
 # Every run also writes runs/<instance ID>/build.log (re-uploaded every
 # minute while it runs) and, last, runs/<instance ID>/status.json with the
@@ -36,6 +38,10 @@ OUT_DIR=$WORK/outputs
 LOG=$WORK/build.log
 MACHINE=raspberrypi4-64
 IMAGE=demo-ota-image
+BUNDLE=demo-ota-bundle
+# Throwaway bundle signing key: the bundle recipe reads it from
+# ${TOPDIR}/throwaway-signing (TOPDIR = BUILD_DIR)
+THROWAWAY_DIR=$BUILD_DIR/throwaway-signing
 BUILD_USER=builder
 
 mkdir -p "$WORK" "$OUT_DIR"
@@ -219,6 +225,21 @@ build_budget() { # seconds left for make image
   echo $((end - RESERVE_MIN * 60 - now))
 }
 
+# A new self-signed key for every build, never uploaded and gone with the
+# instance. No device trusts it: CI re-signs the bundle of a main build
+# with the release key (make bundle-sign, docs/signing.md)
+step "throwaway signing key"
+throwaway_key() {
+  as_builder mkdir -p "$THROWAWAY_DIR"
+  as_builder chmod 700 "$THROWAWAY_DIR"
+  as_builder openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$THROWAWAY_DIR/throwaway.key.pem" -out "$THROWAWAY_DIR/throwaway.cert.pem" \
+    -days 2 -subj "/O=demoOTA/CN=demoOTA throwaway build key $SHORT_SHA $INSTANCE_ID" \
+    -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=codeSigning 2>/dev/null
+  openssl x509 -in "$THROWAWAY_DIR/throwaway.cert.pem" -noout -subject -enddate
+}
+throwaway_key
+
 step "make image"
 budget=$(build_budget)
 ((budget > 600)) || { echo "build-host: only ${budget} s left before the time limit" >&2; exit 1; }
@@ -261,6 +282,10 @@ find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -exec cp -L {} "$OUT_DIR/" \;
 for ext in ext4 wic.bz2 wic.bmap manifest; do
   [[ -f $OUT_DIR/$BASE.$ext ]] || { echo "build-host: missing output $BASE.$ext" >&2; exit 1; }
 done
+# Signed with the throwaway key only: kept apart under unsigned/
+mkdir -p "$OUT_DIR/unsigned"
+cp -L "$DEPLOY/$BUNDLE-$MACHINE.raucb" "$OUT_DIR/unsigned/" \
+  || { echo "build-host: missing output $BUNDLE-$MACHINE.raucb" >&2; exit 1; }
 
 step "checks on the image"
 debugfs -R "cat /etc/rauc/ca.cert.pem" "$OUT_DIR/$BASE.ext4" >"$WORK/keyring.pem" 2>/dev/null
@@ -283,7 +308,7 @@ echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$WORK/os-release" | tr
 step "build-info.json"
 (
   cd "$OUT_DIR"
-  sha256sum -- * | jq -R 'split("  ") | {(.[1]): {sha256: .[0]}}' | jq -s 'add' >"$WORK/hashes.json"
+  find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum -- | jq -R 'split("  ") | {(.[1]): {sha256: .[0]}}' | jq -s 'add' >"$WORK/hashes.json"
 )
 jq -n --arg commit "$BUILD_COMMIT" --arg branch "$BRANCH" --arg kind "$BUILD_KIND" \
   --arg version "$VERSION" --arg started "$STARTED" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
