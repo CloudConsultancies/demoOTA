@@ -35,7 +35,9 @@ updates.
 1. The *build* workflow authenticates to AWS with GitHub OIDC and starts an ephemeral
    on-demand EC2 build host. The host builds the Yocto image and the RAUC bundle and writes the
    artifacts (bundle, SBOM, CVE report) to S3. The Yocto download and sstate caches
-   are also kept in S3.
+   are also kept in S3. The host signs the bundle with a throwaway key only; a
+   separate job in the `release` environment re-signs it with the release key
+   ([docs/signing.md](docs/signing.md#how-ci-signs)).
 2. The *release* workflow publishes a signed release (bundle, SBOM, CVE report) from S3.
 3. The *rollout* or *rollback* workflow creates a job in the fleet backend for a device
    group, for example the canary first, then the rest.

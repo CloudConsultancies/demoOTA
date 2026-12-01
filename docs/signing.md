@@ -137,26 +137,68 @@ it as a CA key leak (see [If a key leaks](#if-a-key-leaks)).
 
 ## How CI signs
 
-The *Signing* workflow (`.github/workflows/signing.yml`) runs on `main` when
-the CA certificate or the bundle script changes. You can also start it by
-hand.
+The signing key must never reach the builder: the builder runs the whole
+Yocto build, and a branch build runs unreviewed code. So the builder signs
+the bundle with a **throwaway key**, and a separate job re-signs it with the
+release key. A job in the `release` environment gets the OIDC subject
+`…:environment:release`, which no AWS role trusts, so that job never touches
+AWS. The bundle moves between the jobs of the *Build* workflow
+(`.github/workflows/build.yml`) as a GitHub Actions artifact (kept 1 day).
+
+1. **Builder** (EC2, `scripts/build-host.sh`). It creates a self-signed EC
+   P-256 key and certificate for this build only, in
+   `/work/build/throwaway-signing/`. The bundle recipe `demo-ota-bundle`
+   (compatible `demo-ota-rpi4`, version = image version, verity format,
+   the ext4 rootfs of `demo-ota-image`) signs with it. The bundle goes to
+   S3 under `<builds|branches>/<sha>/unsigned/`. The key is never uploaded
+   and goes away with the instance.
+2. **Job `build`** (no environment, build role of its kind). It runs
+   `make signing-key-absent`. `make bundle-fetch` downloads the bundle and
+   `build-info.json` and checks the bundle's SHA-256. `make
+   bundle-check-unsigned` checks that the manifest has the devices'
+   compatible string and the build's version, and that the committed CA
+   keyring **refuses** the throwaway signature. For a main build it passes
+   the bundle on as an artifact.
+3. **Job `sign`** (environment `release`, main builds only, no AWS
+   credentials). `make bundle-sign` writes the key from `RAUC_SIGNING_KEY`
+   into a temporary directory (mode 600) and runs `rauc resign
+   --no-verify` (the throwaway signature chains to nothing) with
+   `--signing-keyring` set to the CA certificate, so rauc checks the new
+   signature before writing the bundle. It then checks the signed bundle
+   with `rauc info` against the CA keyring, the same check a device makes,
+   and that the manifest is unchanged. The key is never written into the
+   workspace or the artifact.
+4. **Job `publish`** (no environment, role `demo-ota-build`). It runs `make
+   signing-key-absent`, then `make bundle-upload`. That target fetches
+   `build-info.json` from S3 again, checks the signed bundle against the CA
+   keyring once more and uploads it to `builds/<sha>/`. It then adds the
+   bundle's SHA-256 and a `signed_bundle` entry (signer, time, workflow run)
+   to `build-info.json`. The role may write only these two kinds of object.
+   The bucket is versioned, so the builder's original `build-info.json`
+   stays as an older version.
+
+Branch builds stop after step 2: the `release` environment accepts only
+`main`, so a branch never gets a bundle that devices install.
+
+All checks use a minimal RAUC config with `check-purpose=codesign` (see
+Notes).
+
+### Signing workflow: the chain with a dummy bundle
+
+The *Signing* workflow (`.github/workflows/signing.yml`) checks the PKI
+without a Yocto build. It runs on `main` when the CA certificate or the
+dummy bundle script changes, and you can start it by hand, for example
+after a rotation.
 
 1. The `sign` job declares `environment: release`. GitHub releases the
    environment's secrets only to jobs started from `main`. A job started from
    any other branch is refused before its first step.
-2. `make bundle-dummy` writes the key from `RAUC_SIGNING_KEY` into a
-   temporary directory (mode 600) and runs `rauc bundle`. The directory is
-   removed when the step ends. The key is never written into the workspace or
-   the build output.
+2. `make bundle-dummy` signs a small dummy bundle with the release key, the
+   same way as `make bundle-sign`.
 3. `make bundle-verify` runs `rauc info` with the committed CA certificate as
-   the keyring, the same check a device makes. It also checks that a foreign
-   CA does not accept the bundle. Both steps use a minimal RAUC config with
-   `check-purpose=codesign` (see Notes).
+   the keyring. It also checks that a foreign CA does not accept the bundle.
 4. The `no-key` job runs without the environment and checks with
    `make signing-key-absent` that the secret is empty there.
-
-The image build (Phase 1) will sign the real bundles the same way, in a job
-in the `release` environment.
 
 To see that a branch cannot sign, start the workflow by hand from a feature
 branch. `no-key` passes, and `sign` fails with "Branch … is not allowed to
@@ -174,7 +216,8 @@ Rotate before it expires (2 years; `openssl x509 -in
    same CA.
 3. `make pki-github-secrets` replaces the secrets.
 4. Unmount the stick and put it away.
-5. Start the *Signing* workflow on `main` to check the new pair.
+5. Start the *Signing* workflow on `main` to check the new pair. The next
+   main build signs its bundle with it.
 
 Devices need nothing: the new certificate chains to the same CA. Bundles
 signed with the old certificate stay installable until it expires, or until
