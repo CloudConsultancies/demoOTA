@@ -8,13 +8,15 @@
 #
 # Environment:
 #   BUILD_COMMIT          full SHA to build; must be on GitHub (default: HEAD)
-#   BUILD_BRANCH          branch name for build-info.json (default: current)
+#   BUILD_BRANCH          branch name for the build-info file (default: current)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (repository variable)
 #   AWS_REGION            default eu-north-1
 #   GITHUB_STEP_SUMMARY   if set (in Actions), the job summary is written there
 #
-# The builder writes <prefix>/<sha>/runs/<instance ID>/build.log while it
-# runs and status.json when it ends (scripts/build-host.sh). No status.json
+# The builder writes <prefix>/<stamp>/runs/<instance ID>/build.log while it
+# runs and status.json when it ends (scripts/build-host.sh). The stamp
+# (scripts/build-stamp.sh) reaches the builder as the instance tag
+# BuildStamp: it uploads the log before it has cloned the repo. No status.json
 # after the instance has gone means it hit the time limit or the launcher
 # failed; the console output and the state reason are shown then.
 set -euo pipefail
@@ -33,6 +35,7 @@ branch=${BUILD_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}
 run_url=""
 [[ -n ${GITHUB_RUN_ID:-} ]] && run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "BUILD_COMMIT must be a full commit SHA, not '$commit'." >&2; exit 2; }
+stamp=$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind")
 
 # Allowed by the build roles (bootstrap: build_instance_types), cheapest
 # first, tried in this order when on-demand capacity is short
@@ -46,12 +49,13 @@ summary() { [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && cat >>"$GITHUB_STEP_SUMMARY" ||
 
 # --- Launch -----------------------------------------------------------------
 # The build roles require Project and BuildKind in the request; the
-# launcher reads BuildCommit, build-host.sh BuildBranch and BuildRun
+# launcher reads BuildCommit, build-host.sh BuildStamp, BuildBranch and BuildRun
 tag_spec=$(jq -nc --arg kind "$kind" --arg name "$template" --arg commit "$commit" \
-  --arg branch "$branch" --arg run "$run_url" \
+  --arg stamp "$stamp" --arg branch "$branch" --arg run "$run_url" \
   '[{ResourceType: "instance", Tags: ([
       {Key: "Project", Value: "demoOTA"}, {Key: "BuildKind", Value: $kind},
       {Key: "Name", Value: $name}, {Key: "BuildCommit", Value: $commit},
+      {Key: "BuildStamp", Value: $stamp},
       {Key: "BuildBranch", Value: $branch}, {Key: "BuildRun", Value: $run}
     ] | map(select(.Value != "")))}]')
 
@@ -77,8 +81,8 @@ done
 [[ -n $instance ]] || { echo "No on-demand capacity for any of: ${instance_types[*]}" >&2; exit 1; }
 echo "Builder $instance ($type) started."
 
-run_key="$prefix/$commit/runs/$instance"
-outputs="s3://$bucket/$prefix/$commit/"
+run_key="$prefix/$stamp/runs/$instance"
+outputs="s3://$bucket/$prefix/$stamp/"
 
 # --- Wait, streaming the log --------------------------------------------------
 offset=0
