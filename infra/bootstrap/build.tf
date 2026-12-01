@@ -13,7 +13,9 @@
 # - read the build's outputs and log under its prefix in the artifacts
 #   bucket;
 # - main only: upload the bundle signed with the release key and the
-#   updated build-info.json to builds/<sha>/ (#21). The signing job itself
+#   updated build-info file to builds/<stamp>/ (#21, names #41). The
+#   throwaway-signed bundle (unsigned/...-bundle-UNSIGNED_*) doesn't match
+#   the pattern: it can't be published. The signing job itself
 #   runs in the "release" environment, whose subject no role trusts.
 # The role itself never touches the cache: only the host does, through
 # its instance profile (infra/build), so the read-only cache of branch
@@ -29,8 +31,9 @@ locals {
       sub       = "${local.sub_prefix}:ref:refs/heads/main"
       prefix    = "builds"
       host_role = "${var.name_prefix}-build-host"
-      # The signed bundle and build-info.json (scripts/bundle.sh upload)
-      publish = ["builds/*/demo-ota-bundle-*.raucb", "builds/*/build-info.json"]
+      # The signed bundle and the build-info file (scripts/bundle.sh upload;
+      # names: scripts/build-stamp.sh)
+      publish = ["builds/*/demo-ota-rpi4-bundle_*.raucb", "builds/*/demo-ota-rpi4-build-info_*.json"]
     }
     branch = {
       role_name = "${var.name_prefix}-build-branch"
@@ -239,8 +242,8 @@ data "aws_iam_policy_document" "build" {
     resources = ["${local.artifacts_bucket_arn}/${each.value.prefix}/*"]
   }
 
-  # Main builds: the signed bundle and build-info.json, nothing else. The
-  # bucket is versioned, so the builder's build-info.json stays as an
+  # Main builds: the signed bundle and build-info file, nothing else. The
+  # bucket is versioned, so the builder's build-info file stays as an
   # older version.
   dynamic "statement" {
     for_each = length(each.value.publish) > 0 ? [1] : []
