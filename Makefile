@@ -246,7 +246,7 @@ image: ## Build the image with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE
 .PHONY: image-check
 image-check: ## Parse-only check of the Yocto configuration (kas container, no build)
 	mkdir -p $(KAS_LOCAL_DIR)
-	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image >/dev/null && python3 /repo/scripts/image-check.py'
+	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image demo-ota-bundle >/dev/null && python3 /repo/scripts/image-check.py'
 
 # The builder installs this kas version (scripts/build-host.sh)
 .PHONY: kas-version

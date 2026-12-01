@@ -10,7 +10,10 @@ header:
 
 machine: raspberrypi4-64
 distro: demo-ota
-target: demo-ota-image
+# The image (SD card and slot image) and the RAUC bundle made from it
+target:
+  - demo-ota-image
+  - demo-ota-bundle
 
 # Passed from the environment into bitbake (the value here is the default).
 # The builder sets the image version (scripts/build-host.sh); the distro
