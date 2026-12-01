@@ -2,7 +2,7 @@
 
 Creates what every later demoOTA stack and workflow needs before it can
 run: a place for Terraform state, roles that GitHub Actions can assume
-without keys, and a cost guard. You apply it once from your machine. CI
+without keys, and a cost cap. You apply it once from your machine. CI
 never runs it.
 
 demoOTA shares its AWS account with demoKubernetesCluster (region
@@ -19,7 +19,9 @@ projects apart.
 | IAM role `demo-ota-apply` | **`main` of this repository only.** `ReadOnlyAccess` (with the same data denies), plus write access to demoOTA resources only (see [Apply role scope](#apply-role-scope)). |
 | IAM roles `demo-ota-build`, `demo-ota-build-branch` | **`main`** and **`issue/*` branches** of this repository: start, and tear down, the Yocto builder of their kind ([build.tf](build.tf), see [infra/build](../build/README.md#roles-in-the-bootstrap)). On-demand only (the organization's SCP denies spot), allowed instance types, their own launch template and instance profile, their own `BuildKind` instances, read access to their own outputs prefix. No cache access. 6 h sessions. |
 | IAM policy `demo-ota-boundary` | Permissions boundary that every role created by demoOTA stacks must carry. Such a role never gets more than the apply role. |
-| AWS Budget `demo-ota-monthly` | $10/month (`budget_limit_usd`) on costs tagged `Project=demoOTA`. Emails at 50 %, 80 % and 100 % of the **forecast**. Shows **$0** until `Project` is an active cost allocation tag, which it can't be on the current Free plan setup (see [Cost allocation tag `Project`](#cost-allocation-tag-project)). Kept on purpose: it costs nothing and starts working once the tag is active. |
+| AWS Budget `demo-ota-monthly` | demoOTA's monthly **cost cap** (`budget_limit_usd`, see [Cost cap](#cost-cap)). Emails at 50 %, 80 % and 100 % of actual costs and at 100 % of the forecast. At 100 % of actual costs its **budget action** freezes demoOTA. Counts the whole account for now (`budget_filter_by_tag = false`), because the `Project` tag can't be activated (see [Cost allocation tag `Project`](#cost-allocation-tag-project)). |
+| IAM policy `demo-ota-budget-freeze` | The deny policy the budget action attaches to `demo-ota-apply`, `demo-ota-build` and `demo-ota-build-branch` at the cap. |
+| IAM role `demo-ota-budget-action` | Assumed by AWS Budgets (this budget only). May attach and detach exactly `demo-ota-budget-freeze`, on exactly those three roles. |
 | GitHub OIDC provider | Shared with demoKubernetesCluster: created here or referenced, see below. |
 
 Every resource carries `Project=demoOTA` (plus `ManagedBy`, `Stack`)
@@ -67,7 +69,8 @@ creates) may:
 It may not:
 
 - change the bootstrap itself: the plan, apply and build roles, the boundary policy, the
-  budget, the OIDC provider, the state bucket's settings, or the
+  budget, its action (including lifting the freeze), the freeze policy and
+  the action's role, the OIDC provider, the state bucket's settings, or the
   `bootstrap/` state (which it cannot read either);
 - create a role without the `demo-ota-boundary` boundary, or remove the
   boundary from a role;
@@ -235,51 +238,140 @@ Actions → Variables*. Show the values with `make bootstrap-outputs`.
 | `AWS_BUILD_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-build` |
 | `AWS_BUILD_BRANCH_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-build-branch` |
 
+## Cost cap
+
+demoOTA's monthly cap is **`budget_limit_usd` = $70** (decided in #35).
+This is the only place the amount is written; other docs and cost
+sections refer to `budget_limit_usd`. To change it, change the default in
+[variables.tf](variables.tf) and this line, then apply the bootstrap.
+
+### Cost safety nets in place
+
+1. **The budget `demo-ota-monthly` (Terraform, this stack).** Emails at
+   50 % and 80 % of actual costs and at 100 % of the forecast. At 100 % of
+   actual costs its budget action **freezes demoOTA** (below), automatically.
+2. **No account spend limit.** The account had one by hand (AWS
+   "Projects" setup, *Billing and Cost Management → Budgets →
+   projectDemoK8S monthly spend limit*, $100 per month), and it was
+   **switched off** on 2026-12-01 (#35). Its early controls act on AWS's
+   estimate, not on actual spend: about 7 days before the estimated limit
+   date, *Stop new resource launches* puts an AWS-managed SCP on the
+   account that denies `ec2:RunInstances` and other creates for both
+   projects. A builder pushes the estimate far above the limit, and it
+   stays there: $0.96 of actual spend after one build day was estimated at
+   about $776 even with nothing running, and launches were blocked. AWS
+   then allowed the limit only to be raised above $500 or switched off.
+   So `demo-ota-monthly` is the only cost control in the account. It
+   counts the whole account but freezes only demoOTA:
+   demoKubernetesCluster's spending has no cap until that project sets
+   its own. See
+   [Create a spend limit](https://docs.aws.amazon.com/accounts/latest/reference/create-spend-limit.html)
+   before turning one on again.
+3. **Builders stop themselves** after 5 h, and CI tears each one down
+   after its build ([infra/build](../build/README.md)).
+4. **Teardown after each demo.** Cloud resources exist only for a demo
+   run and are destroyed afterwards (see `.claude/CLAUDE.md`, "Cheap and
+   ephemeral"). Each PR that adds resources states their cost and checks
+   that a `make` teardown target removes them.
+
+### What the budget counts
+
+- **The whole account** for now (`budget_filter_by_tag = false`):
+  demoKubernetesCluster's costs count towards demoOTA's cap too, so the
+  freeze can come early. It still touches only demoOTA's roles. Once
+  `Project` is an active cost allocation tag (next section), set
+  `budget_filter_by_tag = true` in `terraform.tfvars` and apply.
+  Changing the flag **replaces** the budget and its action: the AWS
+  provider doesn't remove a dropped `cost_filter` in place (aws v6.74),
+  so a `terraform_data` holding the flag triggers the replacement. Lift
+  any freeze (`make budget-reset`) before changing it.
+- **Usage before credits.** Credits and refunds are left out, so the cap
+  counts usage while the account still has credits (which otherwise
+  cancel the costs out and show $0).
+- **With a delay.** Cost data arrives hours late, so the cap stops
+  *further* spending, not the last few hours of it.
+
+### The freeze
+
+The budget action attaches the managed policy `demo-ota-budget-freeze` to
+`demo-ota-apply`, `demo-ota-build` and `demo-ota-build-branch`. The role
+`demo-ota-budget-action` does it on behalf of AWS Budgets; it may attach
+and detach only that policy, only on those roles. The policy denies
+everything except:
+
+- reads (`Describe*`, `Get*`, `List*`) and deletes (`Delete*`) in the
+  services demoOTA uses (`s3`, `iam`, `sts`, `budgets`, `ce` and
+  `named_services`). Combinations without any action (such as
+  `sts:List*`) are left out (`freeze_no_such_actions` in
+  [budget.tf](budget.tf)); `make bootstrap-validate` reports a new one
+  as `INVALID_ACTION`;
+- teardown actions: `ec2:TerminateInstances`, `ec2:Revoke*`,
+  `ec2:Detach*`, `ec2:Disassociate*`, `iam:Detach*`, `iam:Remove*`;
+- anything on the Terraform state objects (`demo-ota-tfstate-<acct>/*`),
+  so a destroy can record what it removed.
+
+So no builder and no new resource starts, while `make build-host-down`
+and `terraform destroy` still work. `demo-ota-plan` is read-only anyway
+and isn't frozen.
+
+What the freeze doesn't do:
+
+- **Stop a running builder.** The budget's EC2 stop action needs instance
+  IDs fixed in advance, and builders are created per build. A running
+  builder ends at its 5 h limit or at the CI teardown (at most a few
+  dollars, see [infra/build](../build/README.md#cost)).
+- **Freeze roles that demoOTA stacks create** under the boundary (for
+  example the builder host roles `demo-ota-build-host*`). Only a running
+  builder holds them, and they can't start builders themselves.
+
+### Lifting the freeze
+
+CI can't lift it (`DenyChangingBootstrap` covers the budget action). The
+maintainer does, with the bootstrap profile:
+
+```sh
+make budget-status   # read-only: limit, actual and forecast spend, action status
+make budget-reset    # reverse the action: Budgets detaches the deny policy
+```
+
+`budget-reset` does nothing while the action is in `STANDBY` (no freeze
+in effect). Lift the freeze when the reason is gone:
+
+- **After raising the cap:** change `budget_limit_usd` (default and the
+  amount above), `make bootstrap-plan`, `bootstrap-validate`,
+  `bootstrap-apply`, then `make budget-reset`.
+- **In a new month:** the budget's spend starts at zero again. Check with
+  `make budget-status`; if the action isn't back in `STANDBY`, run
+  `make budget-reset`.
+
 ## Cost allocation tag `Project`
 
-The budget filters on `Project=demoOTA`, and Cost Explorer could split
-costs per demo by the same tag. AWS counts a tag only once it is
-**activated as a cost allocation tag**.
+With `budget_filter_by_tag = true` the budget filters on
+`Project=demoOTA`, and Cost Explorer could split costs per project by the
+same tag. AWS counts a tag only once it is **activated as a cost
+allocation tag**.
 
-**On the current setup the tag can't be activated** (found in #10):
+**The tag can't be activated from this account** (checked again on
+2026-12-01, after the move to the paid plan):
 
 - The account is a **member account** of an AWS Organization. Only the
   management account can activate cost allocation tags; from the member
   account, `aws ce list-cost-allocation-tags` fails with
   `AccessDeniedException: Linked account doesn't have access to cost
   allocation tags.`
-- The account is on the AWS **Free plan** ("Projects" setup on
-  settings.aws.com). AWS manages the management account, and there is no
-  console of our own for it.
-- Getting access needs *Activate advanced features*. That upgrades the
-  account (ending the Free plan), deletes the Free plan spend limits and
-  can't be undone.
+- The management account belongs to the AWS "Projects" setup, and we
+  have no sign-in to it.
 
-We decided to stay on the Free plan, so #10 was closed as not planned.
-The budget `demo-ota-monthly` stays as it is: it shows $0, costs nothing
-and starts working once the tag is active.
+#10 (activate the tag) was closed as not planned; #35 replaced it with
+the account-wide budget above. Until the tag is active, the budget counts
+the whole account.
 
-### Cost safety nets in place
+### If the management account becomes reachable
 
-Without the tag, these keep the demo's costs in check:
-
-1. **Free plan spend limits and credits.** The Free plan caps what the
-   account can be charged, and its credits cover the demo's usage.
-2. **demoKubernetesCluster's account-wide budget.** It is not filtered
-   by tag, so it sees demoOTA's costs too (mixed with
-   demoKubernetesCluster's).
-3. **Teardown after each demo.** Cloud resources exist only for a demo
-   run and are destroyed afterwards (see `.claude/CLAUDE.md`,
-   "Cheap and ephemeral"). Each PR that adds resources states their cost
-   and checks that a `make` teardown target removes them.
-
-### If the account ever leaves the Free plan
-
-Then the management account can activate the tag. Neither `make` nor
-this stack does it: a tag can be activated only after it has appeared on
-a billed resource, up to about 24 hours after the first apply. In the
-**management account** (the `demo-k8s` profile is the member account and
-gets `AccessDeniedException`):
+Neither `make` nor this stack activates the tag: a tag can be activated
+only after it has appeared on a billed resource (the demo's resources
+already carry it). In the **management account** (the `demo-k8s` profile
+is the member account and gets `AccessDeniedException`):
 
 - Console: *Billing and Cost Management → Cost allocation tags →
   User-defined*, select `Project`, *Activate*. Or:
@@ -289,7 +381,9 @@ gets `AccessDeniedException`):
 
 The key `Project` is shared: demoKubernetesCluster uses it too (with its
 own value), so a single activation serves both projects. Activation
-works going forward: costs from before it are not tagged.
+works going forward: costs from before it are not tagged. Once Cost
+Explorer shows costs for `Project=demoOTA`, set `budget_filter_by_tag =
+true` and apply the bootstrap.
 
 ## Verify
 

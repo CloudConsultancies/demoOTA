@@ -19,7 +19,7 @@ Sources:
 | S3 GET and other requests | $0.0004 per 1,000 | per request | API `AmazonS3` | 2026-11-27 |
 | S3 Standard storage, eu-north-1 | $0.023 per GB-month (first 50 TB) | storage | API `AmazonS3` (`current/eu-north-1`) | 2026-11-27 |
 | S3 PUT / GET requests, eu-north-1 | $0.005 / $0.0004 per 1,000 | per request | API `AmazonS3` (`current/eu-north-1`) | 2026-11-27 |
-| AWS Budgets (no budget actions) | $0.00 per budget-day; budget actions $0.10 per budget-day; reports $0.01 each | per day | API `AWSBudgets` | 2026-11-27 |
+| AWS Budgets | $0.00 per budget-day; action-enabled budgets: first 62 budget-days per month (about two budgets) $0.00, then $0.10 per budget-day; reports $0.01 each | per day, per account | API `AWSBudgets` (`aws-other`) | 2026-12-01 |
 | IAM roles and policies, IAM OIDC provider, STS | no charge | - | Unverified | - |
 | Data transfer out to the internet | $0.09 per GB (first 10 TB, after the 100 GB/month global free tier) | per GB | API `AWSDataTransfer` | 2026-11-27 |
 | KMS customer-managed key | $1 per key version per month | per month, always on | API `awskms` | 2026-11-27 |
