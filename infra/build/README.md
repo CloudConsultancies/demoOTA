@@ -87,22 +87,43 @@ targets only:
 Pull requests start no builds. To build an issue's Yocto changes before
 the merge, run the workflow on its branch (pushed first).
 
+A main build started by a push waits for the Infra run of the same
+commit, if there is one (see step 2 below). One commit can start both
+workflows: it touches `infra/` as well as an image path, or it changes
+`scripts/build-host.sh`, which is a path of both. Without the wait, the
+builder would start from the launch template before that commit's apply
+(this happened after #31: the build ran into the old spot template).
+
 One build runs at a time, main and branch alike (see [Capacity](#capacity)).
 A running build is never cancelled. GitHub keeps at most one waiting run,
 and a newer one replaces it.
 
 ### One build, step by step
 
-1. `make build-kind REF=<ref>` gives the kind; the workflow assumes that
-   kind's role for 6 h.
-2. `make build-remote BUILD_KIND=<kind>`
+1. `make build-kind REF=<ref>` gives the kind.
+2. `make build-wait-infra`
+   ([scripts/wait-infra.sh](../../scripts/wait-infra.sh)), before any AWS
+   step. For a build started by a push it looks up the Infra run that the
+   push of the same commit started:
+   - none: the build goes on at once;
+   - running or queued: it waits (checks every 20 s, at most 30 min), then
+     goes on if the run succeeded;
+   - failed, cancelled (also when a newer push replaced it in Infra's
+     queue) or not finished in 30 min: the job fails here, before EC2, with
+     a link to the Infra run in the log and the job summary.
+
+   Runs by hand (`workflow_dispatch`, main or `issue/*`) don't wait.
+   The bootstrap is applied by hand and is not part of this: changes to
+   the build roles still need `make bootstrap-apply` before the merge.
+3. The workflow assumes the kind's role for 6 h.
+4. `make build-remote BUILD_KIND=<kind>`
    ([scripts/build-remote.sh](../../scripts/build-remote.sh)) starts an
    on-demand builder from the kind's launch template, with the tags
    `BuildCommit`, `BuildBranch` and `BuildRun` (the workflow run URL).
    When on-demand capacity for a type is short
    (`InsufficientInstanceCapacity`) it tries the next one, cheapest
    first: c6i, then c7i, then c7a.4xlarge.
-3. On the builder, the launcher runs
+5. On the builder, the launcher runs
    [scripts/build-host.sh](../../scripts/build-host.sh) at that commit. It:
    1. installs the Yocto host packages, the AWS CLI (snap) and kas at the
       version pinned in the Makefile (`make kas-version`);
@@ -120,11 +141,11 @@ and a newer one replaces it.
       committed CA certificate, and os-release has the version (see
       [Version](#version));
    8. uploads the outputs and `build-info.json`.
-4. Meanwhile `build-remote` prints the build log into the workflow log as
+6. Meanwhile `build-remote` prints the build log into the workflow log as
    the builder uploads it (about every minute). When the instance has
    terminated, it reads `status.json`, writes the job summary (kind,
    version, S3 location, step times) and exits with the build's exit code.
-5. `make build-host-down BUILD_KIND=<kind>` runs last, also after a
+7. `make build-host-down BUILD_KIND=<kind>` runs last, also after a
    failure or a cancel.
 
 If the builder disappears without a `status.json` (the time limit, a

@@ -9,6 +9,9 @@ name: Build
 #              demo-ota-build-branch, cache read only, outputs under
 #              branches/<sha>/ (kept 7 days).
 #   other ref: fails before touching AWS.
+# A main build started by a push first waits for the Infra run of the same
+# commit, if there is one, so it starts from the launch templates that
+# commit applies; a failed Infra run stops it before AWS.
 # Pull requests start no builds: run this workflow on the issue branch.
 on:
   push:
@@ -35,11 +38,12 @@ jobs:
     name: Build image
     runs-on: ubuntu-latest
     # Under GitHub's 6 h job limit and the role's 6 h session; the builder
-    # stops itself after 5 h
+    # stops itself after 5 h, and the wait for Infra takes at most 30 min
     timeout-minutes: 340
     permissions:
       id-token: write
       contents: read
+      actions: read
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
@@ -50,6 +54,11 @@ jobs:
       - name: Build kind of ${{ github.ref }}
         id: kind
         run: echo "kind=$(make -s build-kind REF="$GITHUB_REF")" >> "$GITHUB_OUTPUT"
+      # Before the credentials: waiting doesn't use up the role session
+      - name: Wait for the Infra run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make build-wait-infra
       - uses: aws-actions/configure-aws-credentials@v6
         id: aws
         with:
