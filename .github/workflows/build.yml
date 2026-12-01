@@ -4,17 +4,19 @@ name: Build
 # logic is in make targets; see infra/build/README.md > Builds.
 #   main:      push to main touching the image, or run by hand on main.
 #              Main build: role demo-ota-build, cache read/write, outputs
-#              under builds/<sha>/.
+#              under builds/<stamp>/.
 #   issue/*:   run by hand on the branch only. Branch build: role
 #              demo-ota-build-branch, cache read only, outputs under
-#              branches/<sha>/ (kept 7 days).
+#              branches/<stamp>/ (kept 7 days).
+#   <stamp>:   commit date (UTC) and short SHA, e.g. 2026-12-01_1432Z_e36c315
+#              (make build-stamp); every job works it out from the commit.
 #   other ref: fails before touching AWS.
 # The builder signs the RAUC bundle with a throwaway key. The build job
 # checks that the CA keyring refuses it. For main builds only, then:
 #   sign:      environment "release" (main only), no AWS: re-signs the
 #              bundle with the release key (docs/signing.md)
 #   publish:   no environment, role demo-ota-build: uploads the signed
-#              bundle to builds/<sha>/ and adds it to build-info.json
+#              bundle to builds/<stamp>/ and adds it to the build-info file
 # The bundle moves between the jobs as a GitHub Actions artifact.
 # A main build started by a push first waits for the Infra run of the same
 # commit, if there is one, so it starts from the launch templates that
@@ -28,6 +30,7 @@ on:
       - "app/**"
       - "scripts/build-host.sh"
       - "scripts/bundle.sh"
+      - "scripts/build-stamp.sh"
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
@@ -88,7 +91,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools
       - run: make bundle-fetch BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: The CA keyring refuses the throwaway signature
-        run: make bundle-check-unsigned
+        run: make bundle-check-unsigned BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: Pass the bundle to the sign job
         if: steps.kind.outputs.kind == 'main'
         uses: actions/upload-artifact@v7
@@ -96,7 +99,7 @@ jobs:
           name: bundle-unsigned
           path: |
             build/bundle/unsigned/
-            build/bundle/build-info.json
+            build/bundle/demo-ota-rpi4-build-info_*.json
           retention-days: 1
           if-no-files-found: error
 

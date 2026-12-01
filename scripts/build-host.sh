@@ -6,7 +6,9 @@
 # From the launcher:  BUILD_COMMIT BUILD_KIND CACHE_BUCKET ARTIFACTS_BUCKET
 #                     OUTPUTS_PREFIX REPOSITORY
 # From the instance tags (set by scripts/build-remote.sh):
-#                     BuildBranch, BuildRun (optional, for build-info.json)
+#                     BuildStamp (the output folder name, scripts/build-stamp.sh;
+#                     checked against the commit after the clone),
+#                     BuildBranch, BuildRun (optional, for the build-info file)
 #
 #   1. host packages, AWS CLI, kas (version pinned in the Makefile)
 #   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
@@ -16,8 +18,9 @@
 #      main builds then sync the caches back right away (also after a failed
 #      or timed-out make image), so a later failing step can't lose them
 #   5. checks on the image: RAUC keyring is our CA, os-release has the version
-#   6. outputs + build-info.json to <prefix>/<sha>/, the throwaway-signed
-#      bundle under <prefix>/<sha>/unsigned/ (CI re-signs main builds)
+#   6. outputs + the build-info file to <prefix>/<stamp>/, named
+#      demo-ota-rpi4-<what>_<stamp>.<ext> (#41), the throwaway-signed bundle
+#      under <prefix>/<stamp>/unsigned/ (CI re-signs main builds)
 #
 # Every run also writes runs/<instance ID>/build.log (re-uploaded every
 # minute while it runs) and, last, runs/<instance ID>/status.json with the
@@ -60,13 +63,18 @@ export AWS_DEFAULT_REGION
 BRANCH=$(imds tags/instance/BuildBranch 2>/dev/null) || BRANCH=""
 RUN_URL=$(imds tags/instance/BuildRun 2>/dev/null) || RUN_URL=""
 INSTANCE_TYPE=$(imds instance-type)
+# Needed before the clone (the log goes there from the start); its format
+# is checked here, its value against the commit after the clone
+STAMP=$(imds tags/instance/BuildStamp 2>/dev/null) || STAMP=""
+[[ $STAMP =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}Z_${BUILD_COMMIT:0:7}(-branch)?$ ]] \
+  || { echo "build-host: tag BuildStamp '$STAMP' is not a stamp of $BUILD_COMMIT" >&2; exit 1; }
 
 SHORT_SHA=${BUILD_COMMIT:0:7}
 VERSION="$(date -u +%Y.%m.%d)+$SHORT_SHA"
 [[ $BUILD_KIND == branch ]] && VERSION+=".branch"
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-OUT_S3="s3://$ARTIFACTS_BUCKET/$OUTPUTS_PREFIX/$BUILD_COMMIT"
+OUT_S3="s3://$ARTIFACTS_BUCKET/$OUTPUTS_PREFIX/$STAMP"
 RUN_S3="$OUT_S3/runs/$INSTANCE_ID"
 CACHE_S3="s3://$CACHE_BUCKET"
 
@@ -161,6 +169,11 @@ clone() {
   as_builder git -C "$REPO_DIR" -c advice.detachedHead=false checkout -q "$BUILD_COMMIT"
 }
 timed clone clone
+# The output names (#41), from the one script that defines them
+# (as the clone's owner: git refuses a repository owned by another user)
+out_name() { as_builder "$REPO_DIR/scripts/build-stamp.sh" "$BUILD_COMMIT" "$BUILD_KIND" "$@"; }
+[[ $(out_name) == "$STAMP" ]] \
+  || { echo "build-host: tag BuildStamp '$STAMP' is not the stamp of $BUILD_COMMIT ($(out_name))" >&2; exit 1; }
 KAS_VERSION=$(make -s -C "$REPO_DIR" kas-version)
 step "kas $KAS_VERSION"
 python3 -m venv /opt/kas
@@ -277,24 +290,41 @@ fi
 step "outputs"
 DEPLOY=$BUILD_DIR/tmp/deploy/images/$MACHINE
 BASE=$IMAGE-$MACHINE.rootfs
+# Published under self-describing names (#41); each file's Yocto name goes
+# into the build-info file
+ROOTFS=$(out_name rootfs)    # .ext4, .manifest, .spdx.tar.zst, ...
+SDCARD=$(out_name sdcard)    # .wic.bz2 and .wic.bmap: one base, so bmaptool finds the map
+UNSIGNED_BUNDLE=unsigned/$(out_name bundle-UNSIGNED).raucb
+INFO_FILE=$(out_name build-info).json
+declare -A DEPLOY_NAME
+publish() { # publish <deploy name> <output path>
+  cp -L "$DEPLOY/$1" "$OUT_DIR/$2" || { echo "build-host: missing output $1" >&2; exit 1; }
+  DEPLOY_NAME[$2]=$1
+}
 # The stable names are symlinks to the timestamped files: copy their targets
-find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -exec cp -L {} "$OUT_DIR/" \;
-for ext in ext4 wic.bz2 wic.bmap manifest; do
-  [[ -f $OUT_DIR/$BASE.$ext ]] || { echo "build-host: missing output $BASE.$ext" >&2; exit 1; }
+while IFS= read -r -d '' link; do
+  ext=${link#"$BASE."}
+  case $ext in
+    wic*) publish "$link" "$SDCARD.$ext" ;;
+    *) publish "$link" "$ROOTFS.$ext" ;;
+  esac
+done < <(find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -printf '%f\0')
+for f in "$ROOTFS.ext4" "$ROOTFS.manifest" "$SDCARD.wic.bz2" "$SDCARD.wic.bmap"; do
+  [[ -f $OUT_DIR/$f ]] || { echo "build-host: missing output $f" >&2; exit 1; }
 done
-# Signed with the throwaway key only: kept apart under unsigned/
+# Signed with the throwaway key only: kept apart under unsigned/, and the
+# name says so when the file travels without its folder
 mkdir -p "$OUT_DIR/unsigned"
-cp -L "$DEPLOY/$BUNDLE-$MACHINE.raucb" "$OUT_DIR/unsigned/" \
-  || { echo "build-host: missing output $BUNDLE-$MACHINE.raucb" >&2; exit 1; }
+publish "$BUNDLE-$MACHINE.raucb" "$UNSIGNED_BUNDLE"
 
 step "checks on the image"
-debugfs -R "cat /etc/rauc/ca.cert.pem" "$OUT_DIR/$BASE.ext4" >"$WORK/keyring.pem" 2>/dev/null
+debugfs -R "cat /etc/rauc/ca.cert.pem" "$OUT_DIR/$ROOTFS.ext4" >"$WORK/keyring.pem" 2>/dev/null
 cmp -s "$WORK/keyring.pem" "$REPO_DIR/yocto/meta-demo-ota/recipes-core/rauc/files/ca.cert.pem" \
   || { echo "build-host: the image's RAUC keyring is not the demoOTA CA certificate" >&2; exit 1; }
 echo "ok  RAUC keyring /etc/rauc/ca.cert.pem is the demoOTA CA certificate"
 # Poky writes VERSION="<DISTRO_VERSION> (<DISTRO_CODENAME>)" and
 # VERSION_ID=<DISTRO_VERSION> with "+" replaced by "-" (os-release format)
-debugfs -R "cat /usr/lib/os-release" "$OUT_DIR/$BASE.ext4" >"$WORK/os-release" 2>/dev/null
+debugfs -R "cat /usr/lib/os-release" "$OUT_DIR/$ROOTFS.ext4" >"$WORK/os-release" 2>/dev/null
 os_version=$(sed -n 's/^VERSION=//p' "$WORK/os-release")
 os_version_id=$(sed -n 's/^VERSION_ID=//p' "$WORK/os-release")
 if [[ $os_version_id != "${VERSION//+/-}" ]] ||
@@ -305,20 +335,26 @@ if [[ $os_version_id != "${VERSION//+/-}" ]] ||
 fi
 echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$WORK/os-release" | tr '\n' ' ')"
 
-step "build-info.json"
+step "build-info file $INFO_FILE"
+# files: {<published name>: {sha256, deploy_name}}
 (
   cd "$OUT_DIR"
   find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum -- | jq -R 'split("  ") | {(.[1]): {sha256: .[0]}}' | jq -s 'add' >"$WORK/hashes.json"
 )
+for f in "${!DEPLOY_NAME[@]}"; do
+  jq -n --arg f "$f" --arg d "${DEPLOY_NAME[$f]}" '{($f): {deploy_name: $d}}'
+done | jq -s 'add' >"$WORK/deploy-names.json"
 jq -n --arg commit "$BUILD_COMMIT" --arg branch "$BRANCH" --arg kind "$BUILD_KIND" \
   --arg version "$VERSION" --arg started "$STARTED" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg run "$RUN_URL" --arg instance "$INSTANCE_ID" --arg type "$INSTANCE_TYPE" \
-  --arg machine "$MACHINE" --arg image "$IMAGE" --slurpfile files "$WORK/hashes.json" \
-  '{commit: $commit, branch: $branch, build_kind: $kind, version: $version,
-    build_started: $started, build_time: $built, workflow_run: $run,
+  --arg machine "$MACHINE" --arg image "$IMAGE" --arg stamp "$STAMP" \
+  --arg prefix "$OUTPUTS_PREFIX/$STAMP/" \
+  --slurpfile files "$WORK/hashes.json" --slurpfile names "$WORK/deploy-names.json" \
+  '{commit: $commit, branch: $branch, build_kind: $kind, version: $version, stamp: $stamp,
+    output_prefix: $prefix, build_started: $started, build_time: $built, workflow_run: $run,
     builder: {instance_id: $instance, instance_type: $type},
-    machine: $machine, image: $image, files: $files[0]}' >"$OUT_DIR/build-info.json"
-cat "$OUT_DIR/build-info.json"
+    machine: $machine, image: $image, files: ($files[0] * $names[0])}' >"$OUT_DIR/$INFO_FILE"
+cat "$OUT_DIR/$INFO_FILE"
 
 step "upload outputs to $OUT_S3/"
 timed outputs_up aws s3 cp --only-show-errors --recursive "$OUT_DIR/" "$OUT_S3/"

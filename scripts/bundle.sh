@@ -4,7 +4,7 @@
 # Run by the Build workflow through make; each command runs in its own job:
 #
 #   bundle.sh fetch main|branch   download the throwaway-signed bundle and
-#                                 build-info.json of BUILD_COMMIT (build role)
+#                                 build-info file of BUILD_COMMIT (build role)
 #   bundle.sh check-unsigned      the bundle matches the build, and the CA
 #                                 keyring refuses it (no secrets, no AWS)
 #   bundle.sh sign                re-sign with the release key and check it
@@ -13,16 +13,19 @@
 #   bundle.sh verify-signed       the signed bundle chains to the CA and matches
 #                                 the build (no secrets, no AWS)
 #   bundle.sh upload              verify-signed, then upload the signed bundle to
-#                                 builds/<sha>/ and add it to build-info.json
-#                                 (role demo-ota-build, main builds only)
+#                                 builds/<stamp>/ and add it to the build-info
+#                                 file (role demo-ota-build, main builds only)
 #
-# Files, under BUNDLE_DIR (default build/bundle):
-#   unsigned/demo-ota-bundle-raspberrypi4-64.raucb   throwaway-signed (builder)
-#   signed/demo-ota-bundle-raspberrypi4-64.raucb     signed with the release key
-#   build-info.json                                  of the build (builder)
+# Files, under BUNDLE_DIR (default build/bundle), with the names they have
+# in S3 (scripts/build-stamp.sh, #41):
+#   unsigned/demo-ota-rpi4-bundle-UNSIGNED_<stamp>.raucb  throwaway-signed (builder)
+#   signed/demo-ota-rpi4-bundle_<stamp>.raucb             signed with the release key
+#   demo-ota-rpi4-build-info_<stamp>.json                 build-info file (builder)
 #
 # Environment:
 #   BUILD_COMMIT          full SHA of the build (default: HEAD)
+#   BUILD_KIND            main|branch, for the names (default: main; fetch
+#                         takes it as its argument)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (fetch, upload)
 #   AWS_REGION            default eu-north-1
 #   RAUC_SIGNING_KEY / RAUC_SIGNING_CERT   PEM contents (sign; CI: secrets of
@@ -39,10 +42,6 @@ KEYRING="${BUNDLE_KEYRING:-$RAUC_FILES/ca.cert.pem}"
 KEYRING=$(realpath "$KEYRING")
 PKI_DIR="${PKI_DIR:-$HOME/.demo-ota-pki}"
 DIR="${BUNDLE_DIR:-build/bundle}"
-NAME=demo-ota-bundle-raspberrypi4-64.raucb
-UNSIGNED="$DIR/unsigned/$NAME"
-SIGNED="$DIR/signed/$NAME"
-INFO="$DIR/build-info.json"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -51,6 +50,23 @@ commit() {
   [[ $c =~ ^[0-9a-f]{40}$ ]] || die "BUILD_COMMIT must be a full commit SHA, not '$c'"
   echo "$c"
 }
+
+# The names of the build's files, from the commit and the build kind
+KIND=${BUILD_KIND:-main}
+[[ ${1:-} == fetch ]] && KIND=${2:-}
+case $KIND in
+  main) PREFIX=builds ;;
+  branch) PREFIX=branches ;;
+  *) die "usage: $0 fetch main|branch (BUILD_KIND), or BUILD_KIND=main|branch" ;;
+esac
+COMMIT=$(commit)
+STAMP=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND")
+UNSIGNED_NAME=unsigned/$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND" bundle-UNSIGNED).raucb
+SIGNED_NAME=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND" bundle).raucb
+INFO_NAME=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND" build-info).json
+UNSIGNED="$DIR/$UNSIGNED_NAME"
+SIGNED="$DIR/signed/$SIGNED_NAME"
+INFO="$DIR/$INFO_NAME"
 
 # Temporary files, removed on exit. In CI the signing key exists only here.
 TMP="$(mktemp -d)"
@@ -103,23 +119,19 @@ signer() { # signer <bundle>: subject of the signing certificate
 }
 
 fetch() {
-  local kind=${1:-} prefix bucket c region=${AWS_REGION:-eu-north-1}
-  case $kind in
-    main) prefix=builds ;;
-    branch) prefix=branches ;;
-    *) die "usage: $0 fetch main|branch (BUILD_KIND)" ;;
-  esac
+  local bucket region=${AWS_REGION:-eu-north-1} out
   bucket=${AWS_ARTIFACTS_BUCKET:?Set AWS_ARTIFACTS_BUCKET (the artifacts bucket)}
-  c=$(commit)
+  out="s3://$bucket/$PREFIX/$STAMP"
   mkdir -p "$DIR/unsigned"
-  aws s3 cp --region "$region" --only-show-errors "s3://$bucket/$prefix/$c/unsigned/$NAME" "$UNSIGNED"
-  aws s3 cp --region "$region" --only-show-errors "s3://$bucket/$prefix/$c/build-info.json" "$INFO"
+  aws s3 cp --region "$region" --only-show-errors "$out/$UNSIGNED_NAME" "$UNSIGNED"
+  aws s3 cp --region "$region" --only-show-errors "$out/$INFO_NAME" "$INFO"
+  [[ $(jq -r .commit "$INFO") == "$COMMIT" ]] || die "$INFO_NAME is not the one of $COMMIT"
   # The download is the file the builder hashed
   local want got
-  want=$(jq -r --arg f "unsigned/$NAME" '.files[$f].sha256 // empty' "$INFO")
+  want=$(jq -r --arg f "$UNSIGNED_NAME" '.files[$f].sha256 // empty' "$INFO")
   got=$(sha256sum "$UNSIGNED" | cut -d' ' -f1)
-  [[ -n $want && $got == "$want" ]] || die "SHA-256 of $UNSIGNED ($got) is not the one in build-info.json (${want:-none})"
-  echo "Fetched $prefix/$c/unsigned/$NAME (sha256 $got, version $(jq -r .version "$INFO"))"
+  [[ -n $want && $got == "$want" ]] || die "SHA-256 of $UNSIGNED ($got) is not the one in $INFO_NAME (${want:-none})"
+  echo "Fetched $PREFIX/$STAMP/$UNSIGNED_NAME (sha256 $got, version $(jq -r .version "$INFO"))"
 }
 
 check_unsigned() {
@@ -173,31 +185,33 @@ verify_signed() {
 }
 
 upload() {
-  local bucket c region=${AWS_REGION:-eu-north-1} sha subject run_url=""
+  local bucket region=${AWS_REGION:-eu-north-1} sha subject run_url="" out
+  [[ $KIND == main ]] || die "only main builds publish a signed bundle"
   bucket=${AWS_ARTIFACTS_BUCKET:?Set AWS_ARTIFACTS_BUCKET (the artifacts bucket)}
-  c=$(commit)
+  out="s3://$bucket/builds/$STAMP"
   [[ -f $SIGNED ]] || die "no signed bundle at $SIGNED"
-  # build-info.json from S3, not from the artifact of an earlier job
-  aws s3 cp --region "$region" --only-show-errors "s3://$bucket/builds/$c/build-info.json" "$INFO"
-  [[ $(jq -r .commit "$INFO") == "$c" ]] || die "build-info.json is not the one of $c"
+  # The build-info file from S3, not from the artifact of an earlier job
+  aws s3 cp --region "$region" --only-show-errors "$out/$INFO_NAME" "$INFO"
+  [[ $(jq -r .commit "$INFO") == "$COMMIT" ]] || die "$INFO_NAME is not the one of $COMMIT"
   verify_signed
   sha=$(sha256sum "$SIGNED" | cut -d' ' -f1)
   subject=$(signer "$SIGNED")
   [[ -n ${GITHUB_RUN_ID:-} ]] && run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-  jq --arg f "$NAME" --arg sha "$sha" --arg subject "$subject" --arg run "$run_url" \
+  jq --arg f "$SIGNED_NAME" --arg from "$UNSIGNED_NAME" --arg sha "$sha" \
+    --arg subject "$subject" --arg run "$run_url" \
     --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '.files[$f] = {sha256: $sha}
+    '.files[$f] = {sha256: $sha, resigned_from: $from}
      | .signed_bundle = {file: $f, sha256: $sha, signer: $subject, signed_at: $at, workflow_run: $run}' \
     "$INFO" > "$TMP/build-info.json"
-  # The bundle first: build-info.json never names a bundle that isn't there
-  aws s3 cp --region "$region" --only-show-errors "$SIGNED" "s3://$bucket/builds/$c/$NAME"
-  aws s3 cp --region "$region" --only-show-errors "$TMP/build-info.json" "s3://$bucket/builds/$c/build-info.json"
+  # The bundle first: the build-info file never names a bundle that isn't there
+  aws s3 cp --region "$region" --only-show-errors "$SIGNED" "$out/$SIGNED_NAME"
+  aws s3 cp --region "$region" --only-show-errors "$TMP/build-info.json" "$out/$INFO_NAME"
   cp "$TMP/build-info.json" "$INFO"
-  echo "Uploaded s3://$bucket/builds/$c/$NAME (sha256 $sha) and added it to build-info.json"
+  echo "Uploaded $out/$SIGNED_NAME (sha256 $sha) and added it to $INFO_NAME"
 }
 
 case "${1:-}" in
-  fetch) fetch "${2:-}" ;;
+  fetch) fetch ;;
   check-unsigned) check_unsigned ;;
   sign) sign ;;
   verify-signed) verify_signed ;;

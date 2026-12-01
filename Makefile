@@ -219,7 +219,8 @@ signing-key-absent: ## Fail if RAUC_SIGNING_KEY is set (jobs outside the release
 
 # --- Release bundle: throwaway signature -> release key (CI: Build workflow) --
 # Each target runs in its own job; see docs/signing.md "How CI signs".
-# Files under BUNDLE_DIR (default build/bundle).
+# Files under BUNDLE_DIR (default build/bundle), named after BUILD_COMMIT
+# (default HEAD) and BUILD_KIND (default main) as in S3 (make build-stamp).
 RELEASE_BUNDLE_DIR ?= build/bundle
 
 .PHONY: bundle-fetch
@@ -229,7 +230,7 @@ bundle-fetch: ## Download the throwaway-signed bundle of BUILD_COMMIT (build rol
 
 .PHONY: bundle-check-unsigned
 bundle-check-unsigned: ## Check the bundle matches the build and the CA keyring refuses its throwaway signature
-	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh check-unsigned
+	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) BUILD_KIND=$(BUILD_KIND) scripts/bundle.sh check-unsigned
 
 .PHONY: bundle-sign
 bundle-sign: ## Re-sign the bundle with the release key (RAUC_SIGNING_KEY/CERT) and check it against the CA
@@ -240,7 +241,7 @@ bundle-verify-signed: ## Check the signed bundle chains to the CA keyring and ma
 	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh verify-signed
 
 .PHONY: bundle-upload
-bundle-upload: ## Upload the signed bundle to builds/<sha>/ and add it to build-info.json (role demo-ota-build)
+bundle-upload: ## Upload the signed bundle to builds/<stamp>/ and add it to the build-info file (role demo-ota-build)
 	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh upload
 
 # --- Yocto image (kas) ------------------------------------------------------
@@ -305,6 +306,13 @@ build-kind: ## Print the build kind of REF (refs/heads/main: main, refs/heads/is
 .PHONY: build-wait-infra
 build-wait-infra: ## Wait for the Infra run of BUILD_COMMIT (push builds only); fail if it failed
 	scripts/wait-infra.sh
+
+# Folder and file names of a build: <builds|branches>/<stamp>/ and
+# demo-ota-rpi4-<what>_<stamp>.<ext> (scripts/build-stamp.sh, #41)
+.PHONY: build-stamp
+build-stamp: ## Print the build stamp of BUILD_COMMIT (default HEAD) and BUILD_KIND (main|branch)
+	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch." >&2; exit 1; }
+	@scripts/build-stamp.sh $${BUILD_COMMIT:-$$(git rev-parse HEAD)} $(BUILD_KIND)
 
 # Needs the build role of BUILD_KIND (CI) and AWS_ARTIFACTS_BUCKET. The
 # commit (BUILD_COMMIT, default HEAD) must be pushed: the builder fetches
