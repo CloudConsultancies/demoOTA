@@ -217,6 +217,32 @@ signing-key-absent: ## Fail if RAUC_SIGNING_KEY is set (jobs outside the release
 	@[ -z "$$RAUC_SIGNING_KEY" ] || { echo "RAUC_SIGNING_KEY is visible outside the release environment."; exit 1; }
 	@echo "RAUC_SIGNING_KEY is empty here, as expected."
 
+# --- Release bundle: throwaway signature -> release key (CI: Build workflow) --
+# Each target runs in its own job; see docs/signing.md "How CI signs".
+# Files under BUNDLE_DIR (default build/bundle).
+RELEASE_BUNDLE_DIR ?= build/bundle
+
+.PHONY: bundle-fetch
+bundle-fetch: ## Download the throwaway-signed bundle of BUILD_COMMIT (build role of BUILD_KIND)
+	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
+	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh fetch $(BUILD_KIND)
+
+.PHONY: bundle-check-unsigned
+bundle-check-unsigned: ## Check the bundle matches the build and the CA keyring refuses its throwaway signature
+	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh check-unsigned
+
+.PHONY: bundle-sign
+bundle-sign: ## Re-sign the bundle with the release key (RAUC_SIGNING_KEY/CERT) and check it against the CA
+	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh sign
+
+.PHONY: bundle-verify-signed
+bundle-verify-signed: ## Check the signed bundle chains to the CA keyring and matches the build
+	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh verify-signed
+
+.PHONY: bundle-upload
+bundle-upload: ## Upload the signed bundle to builds/<sha>/ and add it to build-info.json (role demo-ota-build)
+	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh upload
+
 # --- Yocto image (kas) ------------------------------------------------------
 # The image is built only on the EC2 builder (scripts/build-host.sh), which sets the work,
 # download and sstate directories (the caches synced from S3). Upstream
@@ -246,7 +272,7 @@ image: ## Build the image with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE
 .PHONY: image-check
 image-check: ## Parse-only check of the Yocto configuration (kas container, no build)
 	mkdir -p $(KAS_LOCAL_DIR)
-	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image >/dev/null && python3 /repo/scripts/image-check.py'
+	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image demo-ota-bundle >/dev/null && python3 /repo/scripts/image-check.py'
 
 # The builder installs this kas version (scripts/build-host.sh)
 .PHONY: kas-version

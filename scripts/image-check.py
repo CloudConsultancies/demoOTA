@@ -7,6 +7,8 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
 - the distro and image settings (systemd, RAUC, read-only rootfs, wks)
 - that the files we override (keyring, system.conf, fstab, ...) resolve to
   meta-demo-ota and not to meta-rauc-raspberrypi
+- the bundle demo-ota-bundle: compatible string equal to system.conf's,
+  version = image version, verity format, rootfs slot from demo-ota-image
 - that the reference layer's update-bundle (and its development-1 key) is
   masked
 - that the layer holds no certificate or key except the CA certificate
@@ -96,6 +98,23 @@ with bb.tinfoil.Tinfoil() as tinfoil:
     keyring = local_file(tinfoil.parse_recipe("rauc-conf"), "ca.cert.pem")
     with open(keyring, "rb") as a, open(os.path.join(LAYER, "recipes-core/rauc/files/ca.cert.pem"), "rb") as b:
         check(a.read() == b.read(), "RAUC keyring is the demoOTA CA certificate")
+
+    conf = local_file(tinfoil.parse_recipe("rauc-conf"), "system.conf")
+    with open(conf) as f:
+        compatible = next(line.split("=", 1)[1].strip() for line in f
+                          if line.startswith("compatible="))
+    bundle = tinfoil.parse_recipe("demo-ota-bundle")
+    check(bundle.getVar("RAUC_BUNDLE_COMPATIBLE") == compatible,
+          f"demo-ota-bundle: compatible is system.conf's ({compatible})")
+    check(bundle.getVar("RAUC_BUNDLE_VERSION") == cfg.getVar("DISTRO_VERSION"),
+          f"demo-ota-bundle: version is the image version ({cfg.getVar('DISTRO_VERSION')})")
+    check(bundle.getVar("RAUC_BUNDLE_FORMAT") == "verity", "demo-ota-bundle: verity format")
+    check(bundle.getVar("RAUC_BUNDLE_SLOTS").split() == ["rootfs"]
+          and bundle.getVar("RAUC_SLOT_rootfs") == "demo-ota-image"
+          and bundle.getVarFlag("RAUC_SLOT_rootfs", "fstype") == "ext4",
+          "demo-ota-bundle: one slot, rootfs = demo-ota-image ext4")
+    check("ext4" in image.getVar("IMAGE_FSTYPES").split(),
+          "demo-ota-image builds the ext4 slot image")
 
     try:
         tinfoil.get_recipe_file("update-bundle")

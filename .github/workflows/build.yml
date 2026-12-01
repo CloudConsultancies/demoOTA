@@ -9,6 +9,13 @@ name: Build
 #              demo-ota-build-branch, cache read only, outputs under
 #              branches/<sha>/ (kept 7 days).
 #   other ref: fails before touching AWS.
+# The builder signs the RAUC bundle with a throwaway key. The build job
+# checks that the CA keyring refuses it. For main builds only, then:
+#   sign:      environment "release" (main only), no AWS: re-signs the
+#              bundle with the release key (docs/signing.md)
+#   publish:   no environment, role demo-ota-build: uploads the signed
+#              bundle to builds/<sha>/ and adds it to build-info.json
+# The bundle moves between the jobs as a GitHub Actions artifact.
 # A main build started by a push first waits for the Infra run of the same
 # commit, if there is one, so it starts from the launch templates that
 # commit applies; a failed Infra run stops it before AWS.
@@ -20,6 +27,7 @@ on:
       - "yocto/**"
       - "app/**"
       - "scripts/build-host.sh"
+      - "scripts/bundle.sh"
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
@@ -40,6 +48,8 @@ jobs:
     # Under GitHub's 6 h job limit and the role's 6 h session; the builder
     # stops itself after 5 h, and the wait for Infra takes at most 30 min
     timeout-minutes: 340
+    outputs:
+      kind: ${{ steps.kind.outputs.kind }}
     permissions:
       id-token: write
       contents: read
@@ -51,6 +61,10 @@ jobs:
       BUILD_BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
+      - name: No signing key outside the release environment
+        env:
+          RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
+        run: make signing-key-absent
       - name: Build kind of ${{ github.ref }}
         id: kind
         run: echo "kind=$(make -s build-kind REF="$GITHUB_REF")" >> "$GITHUB_OUTPUT"
@@ -70,3 +84,80 @@ jobs:
       - name: Terminate the builder
         if: always() && steps.aws.outcome == 'success'
         run: make build-host-down BUILD_KIND=${{ steps.kind.outputs.kind }}
+      - name: Install RAUC
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools
+      - run: make bundle-fetch BUILD_KIND=${{ steps.kind.outputs.kind }}
+      - name: The CA keyring refuses the throwaway signature
+        run: make bundle-check-unsigned
+      - name: Pass the bundle to the sign job
+        if: steps.kind.outputs.kind == 'main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bundle-unsigned
+          path: |
+            build/bundle/unsigned/
+            build/bundle/build-info.json
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    name: Sign the bundle with the release key
+    needs: build
+    if: needs.build.outputs.kind == 'main'
+    runs-on: ubuntu-24.04
+    # Deployments from main only. No id-token: this job never reaches AWS
+    # (no role trusts the environment subject anyway).
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install RAUC
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-unsigned
+          path: build/bundle
+      - name: Sign
+        env:
+          RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
+          RAUC_SIGNING_CERT: ${{ secrets.RAUC_SIGNING_CERT }}
+        run: make bundle-sign
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-signed
+          path: build/bundle/signed/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Upload the signed bundle
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+      BUILD_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: No signing key outside the release environment
+        env:
+          RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
+        run: make signing-key-absent
+      - name: Install RAUC
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-signed
+          path: build/bundle/signed
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      # Checks the bundle against the CA keyring first
+      - run: make bundle-upload

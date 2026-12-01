@@ -11,7 +11,10 @@
 #   instance profile, in the default VPC, from a Canonical AMI;
 # - terminate (and read the console of) its own kind's instances;
 # - read the build's outputs and log under its prefix in the artifacts
-#   bucket.
+#   bucket;
+# - main only: upload the bundle signed with the release key and the
+#   updated build-info.json to builds/<sha>/ (#21). The signing job itself
+#   runs in the "release" environment, whose subject no role trusts.
 # The role itself never touches the cache: only the host does, through
 # its instance profile (infra/build), so the read-only cache of branch
 # builds is enforced on the host's credentials.
@@ -26,6 +29,8 @@ locals {
       sub       = "${local.sub_prefix}:ref:refs/heads/main"
       prefix    = "builds"
       host_role = "${var.name_prefix}-build-host"
+      # The signed bundle and build-info.json (scripts/bundle.sh upload)
+      publish = ["builds/*/demo-ota-bundle-*.raucb", "builds/*/build-info.json"]
     }
     branch = {
       role_name = "${var.name_prefix}-build-branch"
@@ -33,6 +38,7 @@ locals {
       sub       = "${local.sub_prefix}:ref:refs/heads/issue/*"
       prefix    = "branches"
       host_role = "${var.name_prefix}-build-host-branch"
+      publish   = []
     }
   }
 
@@ -231,6 +237,18 @@ data "aws_iam_policy_document" "build" {
     sid       = "ReadOwnOutputs"
     actions   = ["s3:GetObject"]
     resources = ["${local.artifacts_bucket_arn}/${each.value.prefix}/*"]
+  }
+
+  # Main builds: the signed bundle and build-info.json, nothing else. The
+  # bucket is versioned, so the builder's build-info.json stays as an
+  # older version.
+  dynamic "statement" {
+    for_each = length(each.value.publish) > 0 ? [1] : []
+    content {
+      sid       = "PublishSignedBundle"
+      actions   = ["s3:PutObject", "s3:AbortMultipartUpload"]
+      resources = [for p in each.value.publish : "${local.artifacts_bucket_arn}/${p}"]
+    }
   }
 }
 
