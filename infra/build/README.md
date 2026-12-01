@@ -273,7 +273,7 @@ costs nothing and stays between demos.
 
 | Resource | Pricing | Per build | Per month if left running |
 |---|---|---|---|
-| On-demand builder c6i.4xlarge (16 vCPUs); c7i ($0.764/h) and c7a ($0.879/h) as fallbacks | per second; $0.728/h (AWS Price List API, 2026-11-30) | ~$0.36 warm (30 min); ~$0.75 cold (~1 h, estimated from 106 min on 8 vCPUs); at most ~$3.64 (5 h limit) | ~$531 |
+| On-demand builder c6i.4xlarge (16 vCPUs); c7i ($0.764/h) and c7a ($0.879/h) as fallbacks | per second; $0.728/h (AWS Price List API, 2026-11-30) | ~$0.10 warm (~8 min, measured on 8 vCPUs, mostly fixed start-up time); ~$0.75 cold (~1 h, estimated from 106 min on 8 vCPUs); at most ~$3.64 (5 h limit) | ~$531 |
 | 150 GB gp3 root | per GB-month while it exists | < $0.10 | ~$12 |
 | Public IPv4 | per hour | ~$0.02 | ~$3.65 |
 | Launch templates, roles, profiles, security group | no charge | - | - |
