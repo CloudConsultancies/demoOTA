@@ -250,34 +250,23 @@ sections refer to `budget_limit_usd`. To change it, change the default in
 1. **The budget `demo-ota-monthly` (Terraform, this stack).** Emails at
    50 % and 80 % of actual costs and at 100 % of the forecast. At 100 % of
    actual costs its budget action **freezes demoOTA** (below), automatically.
-2. **The account spend limit of projectDemoK8S ($100 per month, set by
-   hand).** It belongs to the AWS "Projects" setup of the shared account:
-   *Billing and Cost Management → Budgets → projectDemoK8S monthly spend
-   limit* (*Edit spend limit*). At the limit, AWS **pauses the whole
-   account**, demoKubernetesCluster included, until someone reactivates
-   it. Terraform has no resource for it, and it covers both projects, so
-   it stays as it is: the outer net above demoOTA's cap. The cap was meant
-   to replace it (#35); it doesn't, because the limit is the account's, not
-   demoOTA's.
-
-   Its optional **early controls** act on AWS's estimate, not on actual
-   spend: about 7 days before the estimated limit date, *Stop new resource
-   launches* puts an AWS-managed SCP on the account that denies
-   `ec2:RunInstances` and other creates for both projects (*Pause idle
-   resources* and *Pause top cost drivers* follow at about 5 and 4 days).
-   The estimate counts the resources running at the time, so a builder
-   pushes it far above the limit, and it stays there: on 2026-12-01, $0.96
-   of actual spend after one build day was estimated at about $776, and
-   launches were blocked. The block went away only because the estimated
-   date moved from 7 to 8 days, while the estimate stayed at $776 with
-   nothing running.
-
-   **All three early controls are turned off** (decided in #35): they
-   would block or pause both projects on a builder's estimate. The hard
-   limit at $100 of actual spend stays on, and demoOTA's cap acts on actual
-   costs before it. If the controls are ever turned back on, *Edit spend
-   limit* (settings.aws.com, console only) is where; see
-   [Create a spend limit](https://docs.aws.amazon.com/accounts/latest/reference/create-spend-limit.html).
+2. **No account spend limit.** The account had one by hand (AWS
+   "Projects" setup, *Billing and Cost Management → Budgets →
+   projectDemoK8S monthly spend limit*, $100 per month), and it was
+   **switched off** on 2026-12-01 (#35). Its early controls act on AWS's
+   estimate, not on actual spend: about 7 days before the estimated limit
+   date, *Stop new resource launches* puts an AWS-managed SCP on the
+   account that denies `ec2:RunInstances` and other creates for both
+   projects. A builder pushes the estimate far above the limit, and it
+   stays there: $0.96 of actual spend after one build day was estimated at
+   about $776 even with nothing running, and launches were blocked. AWS
+   then allowed the limit only to be raised above $500 or switched off.
+   So `demo-ota-monthly` is the only cost control in the account. It
+   counts the whole account but freezes only demoOTA:
+   demoKubernetesCluster's spending has no cap until that project sets
+   its own. See
+   [Create a spend limit](https://docs.aws.amazon.com/accounts/latest/reference/create-spend-limit.html)
+   before turning one on again.
 3. **Builders stop themselves** after 5 h, and CI tears each one down
    after its build ([infra/build](../build/README.md)).
 4. **Teardown after each demo.** Cloud resources exist only for a demo
