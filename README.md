@@ -83,8 +83,11 @@ any of the fleet backends below.
   attempts. Only after a health check passes (the app service is up and the device has
   reached the cloud) is the slot marked good. Otherwise the bootloader falls back to the
   previous slot, on the device itself, without the cloud.
-- **Demo web app:** a small service started by systemd. It shows the image colour,
-  version, active slot and uptime. Its exact form is still to be defined.
+- **Demo web app:** a small Go service started by systemd on port 80. Its page, in the
+  image colour, shows the colour, version, git commit, active RAUC slot and uptime;
+  `/status` returns the same values as JSON (for the health check and the fleet). The
+  values come from the image itself, so a slot shows what it holds. See
+  [app/README.md](app/README.md).
 
 ### Bundle signing
 
@@ -175,7 +178,7 @@ devices.
 ```
 infra/       Terraform: AWS bootstrap, build host, fleet backend
 yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red)
-app/         demo web application
+app/         demo web application (Go)
 fleet/       device provisioning, rollout and rollback helpers
 scenarios/   one directory per demo scenario: runbook + script
 scripts/     helpers called by the Makefile
