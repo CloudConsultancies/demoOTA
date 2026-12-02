@@ -1,0 +1,44 @@
+[Unit]
+Description=demoOTA web app (image colour, version, active slot, uptime)
+Documentation=https://github.com/CloudConsultancies/demoOTA/tree/main/app
+
+[Service]
+ExecStart=/usr/bin/demo-ota-app
+Restart=on-failure
+RestartSec=2
+
+# Runs as a user systemd creates for it, never root. The one privilege it
+# keeps: binding to port 80.
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+# It only reads /etc/demo-ota/image, /proc/cmdline and /proc/uptime.
+# Not ProcSubset=pid: that would hide /proc/cmdline and /proc/uptime.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# The usual set for services (it includes setrlimit, which the Go runtime
+# calls at start); a call outside it fails with EPERM instead of killing
+# the process
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,88 @@
+// Command demo-ota-app is the demoOTA web app: a page in the image colour
+// that shows the image version, git commit, active RAUC slot and uptime,
+// and the same values as JSON at /status.
+//
+// On the device systemd starts it (demo-ota-app.service) with the defaults.
+// For development, point the flags at the sample files in testdata/:
+//
+//	go run . -addr :8080 -image testdata/image -cmdline testdata/cmdline
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	// flag.String returns a pointer (*string): the value is set by
+	// flag.Parse, so it is read with *addr afterwards.
+	addr := flag.String("addr", ":80", "address to listen on")
+	imagePath := flag.String("image", "/etc/demo-ota/image", "image values file")
+	cmdlinePath := flag.String("cmdline", "/proc/cmdline", "kernel command line")
+	uptimePath := flag.String("uptime", "/proc/uptime", "system uptime file")
+	flag.Parse()
+
+	// No time stamps in the log: journald adds its own
+	log.SetFlags(0)
+
+	image, err := readImageInfo(*imagePath)
+	if err != nil {
+		// log.Fatalf logs and exits with status 1: systemd sees the
+		// service fail
+		log.Fatalf("image values: %v", err)
+	}
+	slot, err := readSlot(*cmdlinePath)
+	if err != nil {
+		log.Fatalf("slot: %v", err)
+	}
+	// Fail at start, not at the first request, if the uptime can't be read
+	if _, err := readUptime(*uptimePath); err != nil {
+		log.Fatalf("uptime: %v", err)
+	}
+
+	// & takes the address of the new struct: s is a *server (a pointer)
+	s := &server{image: image, slot: slot, uptimePath: *uptimePath}
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           s.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	// ctx is cancelled when systemd stops the service (SIGTERM) or on
+	// Ctrl-C (SIGINT)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// go runs the function in a new goroutine (a lightweight thread), so
+	// main can go on and wait for the signal. errCh carries a start error
+	// (port in use, for example) back to main; make(chan error, 1) gives
+	// it room for one value, so the goroutine never blocks on sending.
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("demo-ota-app %s (%s, slot %s) listening on %s",
+			image.Version, image.Colour, slot.Bootname, *addr)
+		errCh <- srv.ListenAndServe()
+	}()
+
+	// select waits until one of its cases can go on
+	select {
+	case err := <-errCh:
+		log.Fatalf("server: %v", err)
+	case <-ctx.Done():
+	}
+
+	// Let requests in progress finish, for at most 5 s
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Printf("shutdown: %v", err)
+	}
+	log.Print("stopped")
+}

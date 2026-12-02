@@ -1,0 +1,47 @@
+SUMMARY = "demoOTA web app: image colour, version, commit, active slot and uptime"
+DESCRIPTION = "HTTP service on port 80: a page in the image colour and the \
+same values as JSON at /status. Source: app/ of the demoOTA repository."
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+# The source is app/ of this repository, not a download: the build uses the
+# commit the image is built from. FILESEXTRAPATHS adds the repository root
+# (four levels up) to the fetcher's search path, so file://app is that
+# directory; bitbake checksums every file in it, so a change in app/
+# rebuilds the recipe. subdir puts it where the go class expects a GOPATH
+# source tree: ${S}/src/<GO_IMPORT>.
+FILESEXTRAPATHS:prepend := "${THISDIR}/../../../..:"
+SRC_URI = "file://app;subdir=go/src/github.com/CloudConsultancies/demoOTA \
+           file://demo-ota-app.service \
+          "
+S = "${WORKDIR}/go"
+
+# The module path in app/go.mod. go-mod: build in module mode inside it;
+# the app uses the standard library only, so nothing is downloaded.
+GO_IMPORT = "github.com/CloudConsultancies/demoOTA/app"
+inherit go-mod systemd
+
+SYSTEMD_SERVICE:${PN} = "demo-ota-app.service"
+
+# The values of this image, read by the app (and only from here, never from
+# the data partition). Set in the distro config (DEMO_OTA_COLOUR,
+# DEMO_OTA_COMMIT, DEMO_OTA_VERSION via DISTRO_VERSION); bitbake reruns
+# do_install when one of them changes, the compiled binary is reused.
+do_install:append() {
+    # go install names the binary after the last element of GO_IMPORT
+    mv ${D}${bindir}/app ${D}${bindir}/${BPN}
+
+    install -d ${D}${systemd_system_unitdir}
+    install -m 0644 ${WORKDIR}/demo-ota-app.service ${D}${systemd_system_unitdir}/
+
+    install -d ${D}${sysconfdir}/demo-ota
+    printf '%s\n' \
+        "# The values of this image, written at build time (demo-ota-app recipe)" \
+        "COLOUR=${DEMO_OTA_COLOUR}" \
+        "VERSION=${DISTRO_VERSION}" \
+        "COMMIT=${DEMO_OTA_COMMIT}" \
+        >${D}${sysconfdir}/demo-ota/image
+    chmod 0644 ${D}${sysconfdir}/demo-ota/image
+}
+
+FILES:${PN} += "${sysconfdir}/demo-ota"

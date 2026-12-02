@@ -9,6 +9,8 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   meta-demo-ota and not to meta-rauc-raspberrypi
 - the bundle demo-ota-bundle: compatible string equal to system.conf's,
   version = image version, verity format, rootfs slot from demo-ota-image
+- the web app demo-ota-app: in the image, its source is app/ of this
+  repository, GO_IMPORT is app/go.mod's module path, a known colour
 - that the reference layer's update-bundle (and its development-1 key) is
   masked
 - that the layer holds no certificate or key except the CA certificate
@@ -85,6 +87,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
           "demo-ota-image has a read-only rootfs")
     install = image.getVar("IMAGE_INSTALL").split()
     check("rauc" in install, "demo-ota-image installs rauc")
+    check("demo-ota-app" in install, "demo-ota-image installs demo-ota-app")
     # Resolved like image_types_wic does (WKS_FULL_PATH of a .wks.in file
     # points to its processed copy in the work directory)
     wks = os.path.realpath(bb.utils.which(image.getVar("WKS_SEARCH_PATH"),
@@ -115,6 +118,17 @@ with bb.tinfoil.Tinfoil() as tinfoil:
           "demo-ota-bundle: one slot, rootfs = demo-ota-image ext4")
     check("ext4" in image.getVar("IMAGE_FSTYPES").split(),
           "demo-ota-image builds the ext4 slot image")
+
+    app = tinfoil.parse_recipe("demo-ota-app")
+    app_src = local_file(app, "app")
+    check(app_src == os.path.join(os.path.realpath(REPO), "app"),
+          f"demo-ota-app: source is app/ of this repository ({app_src})")
+    with open(os.path.join(REPO, "app", "go.mod")) as f:
+        module = next(line.split()[1] for line in f if line.startswith("module "))
+    check(app.getVar("GO_IMPORT") == module,
+          f"demo-ota-app: GO_IMPORT is the module path in app/go.mod ({module})")
+    check(app.getVar("DEMO_OTA_COLOUR") in ("green", "blue", "red"),
+          f"demo-ota-app: colour is green, blue or red ({app.getVar('DEMO_OTA_COLOUR')})")
 
     try:
         tinfoil.get_recipe_file("update-bundle")

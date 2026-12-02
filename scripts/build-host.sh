@@ -17,7 +17,8 @@
 #      make image (image and bundle), as the unprivileged user builder (bitbake refuses root);
 #      main builds then sync the caches back right away (also after a failed
 #      or timed-out make image), so a later failing step can't lose them
-#   5. checks on the image: RAUC keyring is our CA, os-release has the version
+#   5. checks on the image: RAUC keyring is our CA, os-release has the
+#      version, /etc/demo-ota/image (web app) the version and commit
 #   6. outputs + the build-info file to <prefix>/<stamp>/, named
 #      demo-ota-rpi4-<what>_<stamp>.<ext> (#41), the throwaway-signed bundle
 #      under <prefix>/<stamp>/unsigned/ (CI re-signs main builds)
@@ -260,7 +261,7 @@ echo "make image may run $((budget / 60)) min ($RESERVE_MIN min kept for the upl
 t0=$SECONDS
 build_rc=0
 as_builder env KAS_WORK_DIR="$WORK" DL_DIR="$WORK/downloads" SSTATE_DIR="$WORK/sstate-cache" \
-  DEMO_OTA_VERSION="$VERSION" timeout --signal=INT --kill-after=10m "$budget" \
+  DEMO_OTA_VERSION="$VERSION" DEMO_OTA_COMMIT="$BUILD_COMMIT" timeout --signal=INT --kill-after=10m "$budget" \
   make -C "$REPO_DIR" image || build_rc=$?
 SECONDS_OF[build]=$((SECONDS - t0))
 
@@ -334,6 +335,17 @@ if [[ $os_version_id != "${VERSION//+/-}" ]] ||
   exit 1
 fi
 echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$WORK/os-release" | tr '\n' ' ')"
+# The web app's values (demo-ota-app recipe): this build's version and
+# commit, and a colour it knows
+debugfs -R "cat /etc/demo-ota/image" "$OUT_DIR/$ROOTFS.ext4" >"$WORK/demo-ota-image" 2>/dev/null
+if ! grep -qxF "VERSION=$VERSION" "$WORK/demo-ota-image" ||
+  ! grep -qxF "COMMIT=$BUILD_COMMIT" "$WORK/demo-ota-image" ||
+  ! grep -qxE "COLOUR=(green|blue|red)" "$WORK/demo-ota-image"; then
+  echo "build-host: /etc/demo-ota/image does not have VERSION=$VERSION, COMMIT=$BUILD_COMMIT and COLOUR=green|blue|red:" >&2
+  cat "$WORK/demo-ota-image" >&2
+  exit 1
+fi
+echo "ok  /etc/demo-ota/image: $(grep -v '^#' "$WORK/demo-ota-image" | tr '\n' ' ')"
 
 step "build-info file $INFO_FILE"
 # files: {<published name>: {sha256, deploy_name}}

@@ -9,6 +9,10 @@ IMAGE_FEATURES += "read-only-rootfs"
 
 IMAGE_INSTALL:append = " rauc"
 
+# The demo web app (port 80) and /etc/demo-ota/image, the image's colour,
+# version and commit
+IMAGE_INSTALL:append = " demo-ota-app"
+
 # The kernel lives in each rootfs slot (/boot), not in the boot partition,
 # so an update replaces kernel and rootfs together.
 IMAGE_INSTALL:append = " kernel-image kernel-modules"
