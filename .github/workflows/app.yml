@@ -1,0 +1,29 @@
+name: App
+
+# Unit tests of the demo web app (app/): pull requests that touch it. No
+# Yocto, no cloud access. Go is the version in app/go.mod, the one Yocto
+# scarthgap builds the app with. The image build (build workflow) compiles
+# the same code for the Pi.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/app.yml"
+
+permissions: {}
+
+jobs:
+  test:
+    name: App tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - run: make app-test

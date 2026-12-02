@@ -333,6 +333,23 @@ build-host-down: ## Terminate every running builder of BUILD_KIND (main|branch; 
 infra-validate: ## Check the IAM policies of STACK's saved plan with IAM Access Analyzer (read-only)
 	scripts/validate-iam-policies.sh $(INFRA_DIR) tfplan
 
+# --- Demo web app (app/; CI: app workflow) ------------------------------------
+# Go only, no Yocto: the image recipe (demo-ota-app) builds the same code.
+# app/go.mod sets the Go version (that of Yocto scarthgap). APP_ADDR: where
+# app-run listens.
+APP_DIR  := app
+APP_ADDR ?= 127.0.0.1:8080
+
+.PHONY: app-test
+app-test: ## Check formatting, vet and run the unit tests of the web app
+	@unformatted=$$(cd $(APP_DIR) && gofmt -l .); \
+	  [ -z "$$unformatted" ] || { echo "Not gofmt-formatted (run gofmt -w $(APP_DIR)):"; echo "$$unformatted"; exit 1; }
+	cd $(APP_DIR) && go vet ./... && go test -count=1 ./...
+
+.PHONY: app-run
+app-run: ## Run the web app locally on APP_ADDR with the sample values in app/testdata
+	cd $(APP_DIR) && go run . -addr $(APP_ADDR) -image testdata/image -cmdline testdata/cmdline
+
 # --- Checks (no cloud access) ----------------------------------------------
 # Own data directory (.terraform-check, git-ignored): a stack already
 # initialised with the S3 backend would otherwise need credentials.
