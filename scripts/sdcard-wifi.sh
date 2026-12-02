@@ -20,7 +20,8 @@
 #                                   without Wi-Fi (build role)
 #   sdcard-wifi.sh github-secrets   a human: store WIFI_SSID and WIFI_PASSWORD
 #                                   as GitHub secrets and WIFI_COUNTRY as a
-#                                   variable (asks for them)
+#                                   variable, read from the file WIFI_FILE
+#                                   (default ~/demo-ota-wifi.env)
 #
 # Files, under SDCARD_DIR (default build/sdcard), with the names they have
 # in S3 (scripts/build-stamp.sh, #41):
@@ -327,13 +328,40 @@ upload() {
 }
 
 # --- github-secrets -------------------------------------------------------------
+# The file holds KEY=value lines (WIFI_SSID, WIFI_PASSWORD, optional
+# WIFI_COUNTRY); blank lines and lines starting with # are skipped. It is
+# read as text, never sourced: the value is everything after the first =,
+# spaces and quotes included (no quoting needed). Windows line ends are
+# fine. It must be outside the repository, so it can't be committed.
 github_secrets() {
   need gh
-  local ssid pass country
-  read -r -p "Wi-Fi network name (SSID): " ssid
-  read -r -s -p "Wi-Fi passphrase: " pass
-  echo
-  read -r -p "Country code [$COUNTRY]: " country
+  local file=${WIFI_FILE:-$HOME/demo-ota-wifi.env} line key value ssid="" pass="" country="" n=0 mode
+  [[ -f $file ]] || die "no file $file. Create it with these lines (no quotes needed), or set WIFI_FILE:
+WIFI_SSID=<network name>
+WIFI_PASSWORD=<passphrase>
+WIFI_COUNTRY=DE"
+  case "$(realpath "$file")/" in
+    "$REPO_ROOT"/*) die "$file is inside the repository: keep it outside, so it can't be committed" ;;
+  esac
+  mode=$(stat -c %a "$file")
+  [[ $mode =~ 00$ ]] || echo "warning: $file can be read by other users (mode $mode): chmod 600 $file" >&2
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ $line == *=* ]] || die "$file line $n: not KEY=value"
+    key=${line%%=*}
+    key=${key//[[:space:]]/}
+    value=${line#*=}
+    case $key in
+      WIFI_SSID) ssid=$value ;;
+      WIFI_PASSWORD) pass=$value ;;
+      WIFI_COUNTRY) country=$value ;;
+      *) die "$file line $n: unknown key '$key' (WIFI_SSID, WIFI_PASSWORD, WIFI_COUNTRY)" ;;
+    esac
+  done <"$file"
+  [[ -n $ssid ]] || die "$file has no WIFI_SSID=<network name> line"
+  [[ -n $pass ]] || die "$file has no WIFI_PASSWORD=<passphrase> line"
   COUNTRY=${country:-$COUNTRY}
   WIFI_SSID=$ssid WIFI_PASSWORD=$pass check_secrets
   # On stdin: never on a command line
@@ -342,6 +370,7 @@ github_secrets() {
   gh variable set WIFI_COUNTRY --body "$COUNTRY"
   gh secret list
   gh variable list
+  echo "Stored the Wi-Fi from $file (country $COUNTRY). You can delete the file now: rm $file"
   echo "The next build writes this Wi-Fi into its SD card image; cards flashed before keep the old one (docs/wifi.md)."
 }
 

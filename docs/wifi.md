@@ -12,12 +12,28 @@ provisioned separately.
 
 ## Setting the Wi-Fi (once)
 
+Prepare a file outside the repository, by default `~/demo-ota-wifi.env`:
+
 ```sh
-make wifi-github-secrets
+WIFI_SSID=<network name>
+WIFI_PASSWORD=<passphrase>
+WIFI_COUNTRY=DE
 ```
 
-It asks for the network name, the passphrase (hidden) and the country
-code (default `DE`). It stores:
+One `KEY=value` per line, no quotes: the value is everything after the
+first `=`, spaces included. `WIFI_COUNTRY` is optional. Lines starting
+with `#` are skipped. Then:
+
+```sh
+chmod 600 ~/demo-ota-wifi.env
+make wifi-github-secrets          # or WIFI_FILE=<path> make wifi-github-secrets
+rm ~/demo-ota-wifi.env
+```
+
+The file is read as text, never run, and checked first: both values set,
+the passphrase 8 to 63 characters, the country two capital letters. A
+file inside the repository is refused, so it can't be committed. The
+target stores:
 
 | Name | Kind | What |
 |---|---|---|
@@ -121,7 +137,8 @@ hostname, so they can't be reached by name.
 
 ## Changing the Wi-Fi
 
-1. `make wifi-github-secrets` with the new values.
+1. `make wifi-github-secrets` with a file holding the new values, then
+   delete the file.
 2. Start a new build (Build workflow).
 3. Reflash every device with the new card.
 

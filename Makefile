@@ -269,9 +269,10 @@ sdcard-upload: ## Upload the card with Wi-Fi, add it to the build-info file, del
 	$(SDCARD_ENV) scripts/sdcard-wifi.sh upload
 
 # Once, by a human, and again to change the Wi-Fi (then: a new build and a
-# reflash). Asks for the values; they go to gh on stdin.
+# reflash). Reads the values from WIFI_FILE (default ~/demo-ota-wifi.env,
+# outside the repo; see docs/wifi.md); they go to gh on stdin.
 .PHONY: wifi-github-secrets
-wifi-github-secrets: ## Store the fleet's Wi-Fi: secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY
+wifi-github-secrets: ## Store the fleet's Wi-Fi from WIFI_FILE (default ~/demo-ota-wifi.env) as GitHub secrets/variable
 	scripts/sdcard-wifi.sh github-secrets
 
 # --- Yocto image (kas) ------------------------------------------------------
