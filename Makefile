@@ -244,6 +244,36 @@ bundle-verify-signed: ## Check the signed bundle chains to the CA keyring and ma
 bundle-upload: ## Upload the signed bundle to builds/<stamp>/ and add it to the build-info file (role demo-ota-build)
 	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh upload
 
+# --- SD card image with the fleet's Wi-Fi (CI: Build workflow, build job) ----
+# The builder uploads the card without Wi-Fi (no-wifi/); the build job writes
+# the fleet's Wi-Fi (secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY)
+# into its data partition and publishes it. See docs/wifi.md.
+SDCARD_DIR ?= build/sdcard
+SDCARD_ENV  = SDCARD_DIR=$(SDCARD_DIR) BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) BUILD_KIND=$(BUILD_KIND)
+
+.PHONY: wifi-check
+wifi-check: ## Fail unless the Wi-Fi secrets WIFI_SSID and WIFI_PASSWORD are set and usable
+	scripts/sdcard-wifi.sh check
+
+.PHONY: sdcard-fetch
+sdcard-fetch: ## Download the SD card image without Wi-Fi of BUILD_COMMIT (build role of BUILD_KIND)
+	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
+	$(SDCARD_ENV) scripts/sdcard-wifi.sh fetch $(BUILD_KIND)
+
+.PHONY: sdcard-wifi
+sdcard-wifi: ## Write the Wi-Fi config into the card's data partition, check where the key is, new block map
+	$(SDCARD_ENV) scripts/sdcard-wifi.sh write
+
+.PHONY: sdcard-upload
+sdcard-upload: ## Upload the card with Wi-Fi, add it to the build-info file, delete the one without (build role)
+	$(SDCARD_ENV) scripts/sdcard-wifi.sh upload
+
+# Once, by a human, and again to change the Wi-Fi (then: a new build and a
+# reflash). Asks for the values; they go to gh on stdin.
+.PHONY: wifi-github-secrets
+wifi-github-secrets: ## Store the fleet's Wi-Fi: secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY
+	scripts/sdcard-wifi.sh github-secrets
+
 # --- Yocto image (kas) ------------------------------------------------------
 # The image is built only on the EC2 builder (scripts/build-host.sh), which sets the work,
 # download and sstate directories (the caches synced from S3). Upstream

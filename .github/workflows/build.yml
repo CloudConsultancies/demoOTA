@@ -12,7 +12,11 @@ name: Build
 #              (make build-stamp); every job works it out from the commit.
 #   other ref: fails before touching AWS.
 # The builder signs the RAUC bundle with a throwaway key. The build job
-# checks that the CA keyring refuses it. For main builds only, then:
+# checks that the CA keyring refuses it. The builder's SD card image has no
+# Wi-Fi (no-wifi/): the build job, main and branch builds, writes the
+# fleet's Wi-Fi (secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY)
+# into its data partition and publishes it (docs/wifi.md); without the
+# secrets the run fails before AWS. For main builds only, then:
 #   sign:      environment "release" (main only), no AWS: re-signs the
 #              bundle with the release key (docs/signing.md)
 #   publish:   no environment, role demo-ota-build: uploads the signed
@@ -30,6 +34,7 @@ on:
       - "app/**"
       - "scripts/build-host.sh"
       - "scripts/bundle.sh"
+      - "scripts/sdcard-wifi.sh"
       - "scripts/build-stamp.sh"
       - ".github/workflows/build.yml"
   workflow_dispatch:
@@ -49,8 +54,9 @@ jobs:
     name: Build image
     runs-on: ubuntu-latest
     # Under GitHub's 6 h job limit and the role's 6 h session; the builder
-    # stops itself after 5 h, and the wait for Infra takes at most 30 min
-    timeout-minutes: 340
+    # stops itself after 5 h, the wait for Infra takes at most 30 min, the
+    # bundle checks and the SD card image some 10 min
+    timeout-minutes: 355
     outputs:
       kind: ${{ steps.kind.outputs.kind }}
     permissions:
@@ -62,12 +68,19 @@ jobs:
       AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
       BUILD_COMMIT: ${{ github.sha }}
       BUILD_BRANCH: ${{ github.ref_name }}
+      WIFI_COUNTRY: ${{ vars.WIFI_COUNTRY }}
     steps:
       - uses: actions/checkout@v7
       - name: No signing key outside the release environment
         env:
           RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
         run: make signing-key-absent
+      # Before AWS: a missing secret must not cost a build
+      - name: The Wi-Fi secrets are set
+        env:
+          WIFI_SSID: ${{ secrets.WIFI_SSID }}
+          WIFI_PASSWORD: ${{ secrets.WIFI_PASSWORD }}
+        run: make wifi-check
       - name: Build kind of ${{ github.ref }}
         id: kind
         run: echo "kind=$(make -s build-kind REF="$GITHUB_REF")" >> "$GITHUB_OUTPUT"
@@ -87,11 +100,21 @@ jobs:
       - name: Terminate the builder
         if: always() && steps.aws.outcome == 'success'
         run: make build-host-down BUILD_KIND=${{ steps.kind.outputs.kind }}
-      - name: Install RAUC
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools
+      - name: Install RAUC and the SD card tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools bmap-tools wpasupplicant lbzip2
       - run: make bundle-fetch BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: The CA keyring refuses the throwaway signature
         run: make bundle-check-unsigned BUILD_KIND=${{ steps.kind.outputs.kind }}
+      - run: make sdcard-fetch BUILD_KIND=${{ steps.kind.outputs.kind }}
+      # Also checks that the key is in the data partition only, not in the
+      # rootfs slots or the bundle; the derived key is masked in the log
+      - name: Write the fleet's Wi-Fi into the SD card image
+        env:
+          WIFI_SSID: ${{ secrets.WIFI_SSID }}
+          WIFI_PASSWORD: ${{ secrets.WIFI_PASSWORD }}
+        run: make sdcard-wifi BUILD_KIND=${{ steps.kind.outputs.kind }}
+      - name: Publish the SD card image
+        run: make sdcard-upload BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: Pass the bundle to the sign job
         if: steps.kind.outputs.kind == 'main'
         uses: actions/upload-artifact@v7

@@ -18,10 +18,13 @@
 #      main builds then sync the caches back right away (also after a failed
 #      or timed-out make image), so a later failing step can't lose them
 #   5. checks on the image: RAUC keyring is our CA, os-release has the
-#      version, /etc/demo-ota/image (web app) the version and commit
+#      version, /etc/demo-ota/image (web app) the version and commit, no
+#      Wi-Fi credentials in the rootfs
 #   6. outputs + the build-info file to <prefix>/<stamp>/, named
 #      demo-ota-rpi4-<what>_<stamp>.<ext> (#41), the throwaway-signed bundle
-#      under <prefix>/<stamp>/unsigned/ (CI re-signs main builds)
+#      under <prefix>/<stamp>/unsigned/ (CI re-signs main builds), the SD
+#      card image without Wi-Fi under <prefix>/<stamp>/no-wifi/ (CI writes
+#      the fleet's Wi-Fi into it and publishes it, docs/wifi.md)
 #
 # Every run also writes runs/<instance ID>/build.log (re-uploaded every
 # minute while it runs) and, last, runs/<instance ID>/status.json with the
@@ -294,7 +297,10 @@ BASE=$IMAGE-$MACHINE.rootfs
 # Published under self-describing names (#41); each file's Yocto name goes
 # into the build-info file
 ROOTFS=$(out_name rootfs)    # .ext4, .manifest, .spdx.tar.zst, ...
-SDCARD=$(out_name sdcard)    # .wic.bz2 and .wic.bmap: one base, so bmaptool finds the map
+# .wic.bz2 and .wic.bmap: one base, so bmaptool finds the map. Without the
+# fleet's Wi-Fi, which the builder never sees: kept apart under no-wifi/,
+# and the name says so (CI publishes the card with Wi-Fi, scripts/sdcard-wifi.sh)
+SDCARD=no-wifi/$(out_name sdcard-NO-WIFI)
 UNSIGNED_BUNDLE=unsigned/$(out_name bundle-UNSIGNED).raucb
 INFO_FILE=$(out_name build-info).json
 declare -A DEPLOY_NAME
@@ -303,6 +309,7 @@ publish() { # publish <deploy name> <output path>
   DEPLOY_NAME[$2]=$1
 }
 # The stable names are symlinks to the timestamped files: copy their targets
+mkdir -p "$OUT_DIR/no-wifi"
 while IFS= read -r -d '' link; do
   ext=${link#"$BASE."}
   case $ext in
@@ -346,6 +353,24 @@ if ! grep -qxF "VERSION=$VERSION" "$WORK/demo-ota-image" ||
   exit 1
 fi
 echo "ok  /etc/demo-ota/image: $(grep -v '^#' "$WORK/demo-ota-image" | tr '\n' ' ')"
+# The fleet's Wi-Fi is never in the rootfs (and so never in a bundle): the
+# mount point /data is empty, and no file in /etc has a network name or key
+# (ssid=, psk=; poky's /etc/wpa_supplicant.conf has only an open network
+# block without them). CI writes them into the SD card's data partition.
+debugfs -R "ls -p /data" "$OUT_DIR/$ROOTFS.ext4" 2>/dev/null >"$WORK/data-ls"
+if awk -F/ 'NF > 5 && $6 != "." && $6 != ".."' "$WORK/data-ls" | grep -q .; then
+  echo "build-host: the rootfs has files in /data, which is the data partition's mount point:" >&2
+  cat "$WORK/data-ls" >&2
+  exit 1
+fi
+mkdir -p "$WORK/rootfs-etc"
+debugfs -R "rdump /etc $WORK/rootfs-etc" "$OUT_DIR/$ROOTFS.ext4" >/dev/null 2>&1
+[[ -f $WORK/rootfs-etc/etc/demo-ota/image ]] || { echo "build-host: could not copy /etc out of the rootfs" >&2; exit 1; }
+if wifi=$(grep -rlE '^[[:space:]]*(ssid|psk)=' "$WORK/rootfs-etc"); then
+  echo "build-host: the rootfs has Wi-Fi credentials in: $wifi" >&2
+  exit 1
+fi
+echo "ok  no Wi-Fi credentials in the rootfs (/data empty, no ssid= or psk= in /etc)"
 
 step "build-info file $INFO_FILE"
 # files: {<published name>: {sha256, deploy_name}}
