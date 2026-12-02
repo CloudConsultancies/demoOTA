@@ -16,10 +16,12 @@ target:
   - demo-ota-bundle
 
 # Passed from the environment into bitbake (the value here is the default).
-# The builder sets the image version (scripts/build-host.sh); the distro
-# uses it as DISTRO_VERSION, which ends up in /etc/os-release.
+# The builder sets the image version and commit (scripts/build-host.sh); the
+# distro uses the version as DISTRO_VERSION, which ends up in
+# /etc/os-release. Both end up in /etc/demo-ota/image (web app).
 env:
   DEMO_OTA_VERSION: "0.1+local"
+  DEMO_OTA_COMMIT: "unknown"
 
 repos:
   # This repository (no url: the repo that holds this file)
