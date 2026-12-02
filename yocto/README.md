@@ -3,7 +3,10 @@
 The demoOTA image for the Raspberry Pi 4 (`raspberrypi4-64`): Poky
 **scarthgap (5.0 LTS)** with systemd, a read-only A/B root file system and
 RAUC. The image is the same for the whole fleet; device identity is
-provisioned into the data partition separately.
+provisioned into the data partition separately. The fleet's Wi-Fi config
+is not in the image either: CI writes it into the data partition of the
+SD card image ([docs/wifi.md](../docs/wifi.md)); the image holds only
+wpa_supplicant and the service that reads it (`demo-ota-wifi`).
 
 This directory holds only what is ours:
 

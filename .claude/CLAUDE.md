@@ -29,6 +29,9 @@ architecture, scenarios and roadmap.
 - One image for the whole fleet: nothing device-specific in the image;
   device identity (ID, X.509 certificate) is provisioned into the data
   partition separately.
+- The fleet's Wi-Fi (the same for every device) is not in the rootfs or
+  any bundle: CI writes it from GitHub secrets into the data partition of
+  the SD card image (`docs/wifi.md`).
 - Yocto builds run on an ephemeral on-demand EC2 instance (the AWS
   Organization's SCP denies spot); downloads and sstate caches live in S3.
 - Fleet backend: not decided yet (AWS IoT Core Jobs recommended, Eclipse
