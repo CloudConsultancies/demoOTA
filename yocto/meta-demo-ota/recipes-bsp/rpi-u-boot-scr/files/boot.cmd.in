@@ -1,0 +1,103 @@
+# demoOTA boot script for U-Boot, compiled into boot.scr by rpi-u-boot-scr.
+#
+# Our copy of boot.cmd.in of meta-rauc-raspberrypi (meta-rauc-community
+# 8ee9327): A/B slot selection with boot counting. When that layer is
+# bumped, compare its file with this one; make image-check fails until
+# UPSTREAM_BOOT_CMD in scripts/image-check.py names its new checksum.
+#
+# Changed for booting from the SD card slot or a USB drive (#47): the
+# script uses only the disk U-Boot loaded it from, ${devtype} ${devnum}
+# (set by U-Boot's bootstd), never a fixed device.
+#   1. If the firmware booted from the other kind of disk, run that disk's
+#      boot.scr instead (U-Boot tries the SD card before USB).
+#   2. The boot counters come from uboot.env of this disk and go back
+#      there. U-Boot's own environment is fixed to the SD card at build
+#      time, so the script clears what U-Boot loaded and writes only
+#      BOOT_ORDER, BOOT_A_LEFT and BOOT_B_LEFT (in the format fw_setenv
+#      reads on Linux, /etc/fw_env.config: /boot/uboot.env, 0x4000).
+#   3. The kernel comes from slot partition 2 or 3 of this disk, and Linux
+#      gets root=PARTUUID=<that partition>, which doesn't depend on the bus.
+
+fdt addr ${fdt_addr} && fdt get value bootargs /chosen bootargs
+
+# 1. The disk the firmware booted from (/chosen/bootloader/boot-mode:
+#    1 SD card, 4 USB, 5 USB through the USB 2 controller). Only once: the
+#    script started here skips this step.
+if test -z "${demo_ota_handover}"; then
+  setenv demo_ota_handover 1
+  setenv fw_devtype
+  if fdt get value fw_bootmode /chosen/bootloader boot-mode; then
+    if itest ${fw_bootmode} == 1; then setenv fw_devtype mmc; fi
+    if itest ${fw_bootmode} == 4; then setenv fw_devtype usb; fi
+    if itest ${fw_bootmode} == 5; then setenv fw_devtype usb; fi
+  fi
+  if test -n "${fw_devtype}" && test "${fw_devtype}" != "${devtype}"; then
+    setenv own_devtype ${devtype}
+    setenv own_devnum ${devnum}
+    for n in 0 1 2 3; do
+      if test -e ${fw_devtype} ${n}:1 boot.scr; then
+        echo "Firmware booted from ${fw_devtype}: running boot.scr of ${fw_devtype} ${n}"
+        setenv devtype ${fw_devtype}
+        setenv devnum ${n}
+        load ${devtype} ${devnum}:1 ${scriptaddr} boot.scr && source ${scriptaddr}
+        # Only back here if that script failed
+        setenv devtype ${own_devtype}
+        setenv devnum ${own_devnum}
+      fi
+    done
+  fi
+fi
+
+echo "Booting from ${devtype} ${devnum}"
+
+# 2. Boot counters of this disk only
+setenv BOOT_ORDER
+setenv BOOT_A_LEFT
+setenv BOOT_B_LEFT
+if load ${devtype} ${devnum}:1 ${pxefile_addr_r} uboot.env; then
+  env import -c ${pxefile_addr_r} ${filesize} BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT
+fi
+setenv demo_ota_saveenv 'env export -c -s 0x4000 ${pxefile_addr_r} BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT && fatwrite ${devtype} ${devnum}:1 ${pxefile_addr_r} uboot.env 0x4000'
+
+test -n "${BOOT_ORDER}" || setenv BOOT_ORDER "A B"
+test -n "${BOOT_A_LEFT}" || setenv BOOT_A_LEFT 3
+test -n "${BOOT_B_LEFT}" || setenv BOOT_B_LEFT 3
+
+setenv bootpart
+setenv raucslot
+
+for BOOT_SLOT in "${BOOT_ORDER}"; do
+  if test "x${bootpart}" != "x"; then
+    # skip remaining slots
+  elif test "x${BOOT_SLOT}" = "xA"; then
+    if itest ${BOOT_A_LEFT} -gt 0; then
+      setexpr BOOT_A_LEFT ${BOOT_A_LEFT} - 1
+      echo "Found valid RAUC slot A"
+      setenv bootpart 2
+      setenv raucslot "A"
+    fi
+  elif test "x${BOOT_SLOT}" = "xB"; then
+    if itest ${BOOT_B_LEFT} -gt 0; then
+      setexpr BOOT_B_LEFT ${BOOT_B_LEFT} - 1
+      echo "Found valid RAUC slot B"
+      setenv bootpart 3
+      setenv raucslot "B"
+    fi
+  fi
+done
+
+# 3. Kernel and root of the chosen slot, on this disk
+if test -n "${bootpart}"; then
+  part uuid ${devtype} ${devnum}:${bootpart} rootuuid
+  setenv bootargs "${bootargs} root=PARTUUID=${rootuuid} rauc.slot=${raucslot}"
+  run demo_ota_saveenv
+else
+  echo "No valid RAUC slot found. Resetting tries to 3"
+  setenv BOOT_A_LEFT 3
+  setenv BOOT_B_LEFT 3
+  run demo_ota_saveenv
+  reset
+fi
+
+load ${devtype} ${devnum}:${bootpart} ${kernel_addr_r} boot/@@KERNEL_IMAGETYPE@@
+@@KERNEL_BOOTCMD@@ ${kernel_addr_r} - ${fdt_addr}

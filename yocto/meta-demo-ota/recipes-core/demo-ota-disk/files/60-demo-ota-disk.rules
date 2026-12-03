@@ -1,0 +1,8 @@
+# /dev/demo-ota/{disk,boot,rootfs-a,rootfs-b,data}: the disk the system
+# booted from (SD card or USB drive) and its partitions, found by
+# demo-ota-disk. fstab, RAUC's system.conf and demo-ota-disk-setup use
+# these links, never a device name such as mmcblk0 or sda.
+ACTION=="remove", GOTO="demo_ota_disk_end"
+SUBSYSTEM!="block", GOTO="demo_ota_disk_end"
+PROGRAM="@libexecdir@/demo-ota-disk %k", SYMLINK+="demo-ota/%c"
+LABEL="demo_ota_disk_end"

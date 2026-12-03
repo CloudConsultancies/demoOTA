@@ -1,1 +1,1 @@
-coherent_pool=1M 8250.nr_uarts=1 console=ttyS0,115200 root=/dev/mmcblk0p2 rauc.slot=A rootwait
+coherent_pool=1M 8250.nr_uarts=1 console=ttyS0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait root=PARTUUID=4e1f0a3c-02 rauc.slot=A

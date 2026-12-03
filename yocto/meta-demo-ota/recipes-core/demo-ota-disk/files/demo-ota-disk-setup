@@ -1,0 +1,42 @@
+#!/bin/sh
+# demo-ota-disk-setup: first boot of a demoOTA disk, run by
+# demo-ota-disk-setup.service before /data is mounted.
+#
+# 1. Gives the disk its own random disk identifier. Every disk flashed
+#    from one image has the same identifier, and so the same PARTUUIDs.
+#    U-Boot passes root=PARTUUID=..., so with two such disks plugged in
+#    Linux could mount the root of the other one.
+# 2. Grows the data partition (4) to the end of the disk. The file system
+#    follows when /data is mounted (x-systemd.growfs in /etc/fstab).
+#
+# Both happen only while partition 4 doesn't reach the end of the disk,
+# so once per flashing. The identifier comes first: if the power fails in
+# between, the next boot does both again.
+#
+# DEMO_OTA_DEV and DEMO_OTA_SYSFS are for tests (scripts/disk-test.sh).
+set -eu
+links=${DEMO_OTA_DEV:-/dev/demo-ota}
+sys=${DEMO_OTA_SYSFS:-/sys}
+
+disk=$(readlink -f "$links/disk")
+data=$(readlink -f "$links/data")
+disk_end=$(cat "$sys/class/block/${disk##*/}/size")
+data_start=$(cat "$sys/class/block/${data##*/}/start")
+data_size=$(cat "$sys/class/block/${data##*/}/size")
+data_end=$((data_start + data_size))
+
+# Sectors of 512 bytes; a grown partition ends in the last 4 MiB (alignment)
+if [ $((disk_end - data_end)) -lt 8192 ]; then
+  echo "data partition already fills $disk"
+  exit 0
+fi
+
+# A random msdos disk identifier (32 bits): the first 8 hex digits of a
+# random UUID. The kernel keeps the partition table it has (the disk is in
+# use); U-Boot reads the new PARTUUIDs on the next boot.
+uuid=$(cat /proc/sys/kernel/random/uuid)
+sfdisk --no-reread --no-tell-kernel --disk-id "$disk" "0x${uuid%%-*}"
+echo "new disk identifier of $disk: $(sfdisk --disk-id "$disk")"
+
+parted --script "$disk" resizepart 4 100%
+echo "data partition grown to the end of $disk"
