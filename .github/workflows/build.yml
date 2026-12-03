@@ -101,7 +101,7 @@ jobs:
         if: always() && steps.aws.outcome == 'success'
         run: make build-host-down BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: Install RAUC and the SD card tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools bmap-tools wpasupplicant lbzip2
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools bmap-tools lbzip2
       - run: make bundle-fetch BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: The CA keyring refuses the throwaway signature
         run: make bundle-check-unsigned BUILD_KIND=${{ steps.kind.outputs.kind }}

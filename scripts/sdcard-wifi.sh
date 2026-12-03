@@ -43,7 +43,11 @@
 #
 # The derived key (PSK) is masked in GitHub Actions logs like the secrets
 # themselves; nothing here prints the network name, the passphrase or the key.
-set -euo pipefail
+set -Eeuo pipefail
+# A command that fails outside a check (set -e) says where, instead of the
+# step ending with no message. It prints the command as written, so never
+# the values of the secrets or the key.
+trap 'echo "error: ${BASH_SOURCE[0]}:$LINENO: \"$BASH_COMMAND\" failed (exit $?)" >&2' ERR
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIR="${SDCARD_DIR:-build/sdcard}"
@@ -108,7 +112,7 @@ tmpdir() {
 need() {
   local t
   for t in "$@"; do
-    command -v "$t" >/dev/null || die "$t not found (Ubuntu: apt-get install bmap-tools e2fsprogs fdisk wpasupplicant lbzip2 squashfs-tools)"
+    command -v "$t" >/dev/null || die "$t not found (Ubuntu: apt-get install bmap-tools e2fsprogs fdisk python3 lbzip2 squashfs-tools)"
   done
 }
 
@@ -140,13 +144,17 @@ fetch() {
 # derived key, not the passphrase. In GitHub Actions the key is masked
 # before anything else happens with it.
 make_conf() { # make_conf <file>
-  local out psk ssid_hex
-  need wpa_passphrase
-  # Passphrase on stdin, not on the command line
-  out=$(printf '%s\n' "$WIFI_PASSWORD" | wpa_passphrase "$WIFI_SSID" 2>/dev/null) \
-    || die "wpa_passphrase refused the network name or passphrase"
-  psk=$(sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p' <<<"$out")
-  [[ $psk =~ ^[0-9a-f]{64}$ ]] || die "wpa_passphrase gave no 64-digit key"
+  local psk ssid_hex
+  need python3
+  # The WPA2 key as wpa_passphrase derives it: PBKDF2-HMAC-SHA1 of the
+  # passphrase, salted with the network name, 4096 rounds, 32 bytes. Read
+  # from the environment, so neither is on a command line. Not
+  # wpa_passphrase itself: version 2.11 (Ubuntu 26.04) reads the passphrase
+  # from stdin only on a terminal, and as an argument it would be visible.
+  psk=$(WIFI_SSID=$WIFI_SSID WIFI_PASSWORD=$WIFI_PASSWORD python3 -I -c 'import hashlib, os
+print(hashlib.pbkdf2_hmac("sha1", os.environb[b"WIFI_PASSWORD"], os.environb[b"WIFI_SSID"], 4096, 32).hex())') \
+    || die "could not derive the Wi-Fi key"
+  [[ $psk =~ ^[0-9a-f]{64}$ ]] || die "the derived Wi-Fi key is not 64 hex digits"
   [[ ${GITHUB_ACTIONS:-} == true ]] && echo "::add-mask::$psk"
   PSK=$psk
   ssid_hex=$(printf '%s' "$WIFI_SSID" | od -An -v -tx1 | tr -d ' \n')
@@ -250,7 +258,9 @@ write() {
     || die "the card does not have 4 partitions"
   read -r off size < <(part "$wic" 4)
   fs="$wic?offset=$off"
-  label=$(dumpe2fs -h "$fs" 2>/dev/null | sed -n 's/^Filesystem volume name: *//p')
+  # debugfs, not dumpe2fs: dumpe2fs 1.47.2 (Ubuntu 26.04 runner) no longer
+  # takes the file?offset= form and fails with "Unable to resolve"
+  label=$(debugfs -R stats "$fs" 2>/dev/null | sed -n 's/^Filesystem volume name: *//p')
   [[ $label == data ]] || die "p4 is not the ext4 data partition (label '$label')"
   ! debugfs -R "stat /network" "$fs" 2>&1 | grep -q 'Inode:' || die "the data partition already has /network"
 

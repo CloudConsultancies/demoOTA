@@ -56,7 +56,8 @@ before it starts a builder, instead of producing a card without Wi-Fi.
    1. `make sdcard-fetch` downloads that card and its block map and checks
       their hashes against the build-info file.
    2. `make sdcard-wifi` unpacks the card with `bmaptool`, derives the key
-      from the passphrase with `wpa_passphrase` and writes
+      from the passphrase as `wpa_passphrase` does (PBKDF2-HMAC-SHA1,
+      salted with the network name) and writes
       `/data/network/wpa_supplicant-wlan0.conf` into partition 4 with
       `debugfs`: owner root, mode `0600`, holding the network name (hex),
       the derived key (PSK) and the country, not the passphrase. It then
