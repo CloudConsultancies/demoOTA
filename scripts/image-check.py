@@ -11,6 +11,12 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   version = image version, verity format, rootfs slot from demo-ota-image
 - the web app demo-ota-app: in the image, its source is app/ of this
   repository, GO_IMPORT is app/go.mod's module path, a known colour
+- booting from the SD card slot or a USB drive (#47): our boot.cmd.in
+  replaces meta-rauc-raspberrypi's, whose checksum is the one ours was
+  copied from (UPSTREAM_BOOT_CMD); demo-ota-disk is in the image and
+  rauc-grow-data-part isn't; fstab and system.conf use /dev/demo-ota/*, and
+  no file of the layer names a fixed device (mmcblk0, mmc 0) outside comments
+  and the wks
 - the fleet Wi-Fi demo-ota-wifi: in the image with wpa_supplicant, the
   regulatory database and the Pi 4's firmware; its service reads the
   config from /data/network/ and its .network brings up wlan0 by DHCP
@@ -31,6 +37,8 @@ if not BITBAKE:
     sys.exit("bitbake not found: run this inside `kas shell`")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(BITBAKE)), "lib"))
 
+import hashlib  # noqa: E402
+
 import bb.fetch2  # noqa: E402
 import bb.tinfoil  # noqa: E402
 
@@ -41,10 +49,15 @@ LAYER = os.path.join(REPO, "yocto", "meta-demo-ota")
 OVERRIDES = [
     ("rauc-conf", "ca.cert.pem"),
     ("rauc-conf", "system.conf"),
-    ("rauc", "rauc-grow-data-partition.service"),
+    ("rpi-u-boot-scr", "boot.cmd.in"),
     ("base-files", "fstab"),
     ("udev-extraconf", "raspberrypi-rauc.rules"),
 ]
+
+# sha256 of meta-rauc-raspberrypi's boot.cmd.in that our copy is based on
+# (meta-rauc-community 8ee9327). When a pin bump changes it, carry the
+# upstream changes over into our boot.cmd.in, then update this value.
+UPSTREAM_BOOT_CMD = "0a125daa0cba9a4449ddafb2cf2a025bf81f7e1ba48a82a8634d41c40e2c419a"
 
 failures = []
 
@@ -93,6 +106,58 @@ def check_no_device_material():
     check(found == ["recipes-core/rauc/files/ca.cert.pem"],
           "only certificate or key in meta-demo-ota is the CA certificate "
           f"(found: {', '.join(sorted(found)) or 'none'})")
+
+
+def check_no_fixed_device():
+    """No file of the layer names a fixed boot device outside comments.
+
+    The wks is left out: its --ondisk only names the disk for wic's own
+    fstab, which is turned off.
+    """
+    found = []
+    for root, _, files in os.walk(LAYER):
+        for f in files:
+            path = os.path.join(root, f)
+            if f.endswith((".wks", ".wks.in", ".pem")):
+                continue
+            with open(path, errors="ignore") as fh:
+                for line in fh:
+                    if line.lstrip().startswith("#"):
+                        continue
+                    if re.search(r"mmcblk0|\bmmc 0\b", line):
+                        found.append(os.path.relpath(path, LAYER))
+                        break
+    check(not found, "meta-demo-ota names no fixed boot device (mmcblk0, mmc 0) "
+          f"(found in: {', '.join(sorted(found)) or 'none'})")
+
+
+def check_boot_disk(tinfoil, install):
+    """Booting from the SD card slot or a USB drive (#47)."""
+    scr = tinfoil.parse_recipe("rpi-u-boot-scr")
+    layers = [p for p in scr.getVar("BBLAYERS").split()
+              if os.path.basename(p) == "meta-rauc-raspberrypi"]
+    upstream = os.path.join(layers[0], "recipes-bsp/rpi-u-boot-scr/files/boot.cmd.in") if layers else ""
+    digest = hashlib.sha256(open(upstream, "rb").read()).hexdigest() if os.path.isfile(upstream) else "missing"
+    check(digest == UPSTREAM_BOOT_CMD,
+          "meta-rauc-raspberrypi's boot.cmd.in is the one ours is based on "
+          f"(sha256 {digest}); if not, merge its changes and update UPSTREAM_BOOT_CMD")
+
+    check("demo-ota-disk" in install, "demo-ota-image installs demo-ota-disk")
+    check("rauc-grow-data-part" not in install,
+          "demo-ota-image doesn't install rauc-grow-data-part (demo-ota-disk grows /data)")
+    disk = tinfoil.parse_recipe("demo-ota-disk")
+    check(disk.getVar("SYSTEMD_SERVICE:demo-ota-disk") == "demo-ota-disk-setup.service",
+          "demo-ota-disk enables demo-ota-disk-setup.service")
+
+    with open(local_file(tinfoil.parse_recipe("base-files"), "fstab")) as f:
+        mounts = {fields[1]: fields[0] for fields in
+                  (line.split() for line in f if line.strip() and not line.startswith("#"))}
+    check(mounts.get("/boot") == "/dev/demo-ota/boot" and mounts.get("/data") == "/dev/demo-ota/data",
+          "fstab mounts /boot and /data from /dev/demo-ota/{boot,data}")
+    with open(local_file(tinfoil.parse_recipe("rauc-conf"), "system.conf")) as f:
+        devices = [line.split("=", 1)[1].strip() for line in f if line.startswith("device=")]
+    check(devices == ["/dev/demo-ota/rootfs-a", "/dev/demo-ota/rootfs-b"],
+          f"system.conf: slots on /dev/demo-ota/rootfs-{{a,b}} ({', '.join(devices)})")
 
 
 with bb.tinfoil.Tinfoil() as tinfoil:
@@ -174,6 +239,8 @@ with bb.tinfoil.Tinfoil() as tinfoil:
     check("Name=wlan0" in network and "DHCP=yes" in network,
           "25-wlan0.network brings up wlan0 by DHCP")
 
+    check_boot_disk(tinfoil, install)
+
     try:
         tinfoil.get_recipe_file("update-bundle")
         masked = False
@@ -183,6 +250,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
 
 check_no_device_material()
 check_no_wifi_credentials()
+check_no_fixed_device()
 
 if failures:
     sys.exit(f"\n{len(failures)} check(s) failed")

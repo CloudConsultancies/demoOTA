@@ -306,6 +306,12 @@ image-check: ## Parse-only check of the Yocto configuration (kas container, no b
 	mkdir -p $(KAS_LOCAL_DIR)
 	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image demo-ota-bundle >/dev/null && python3 /repo/scripts/image-check.py'
 
+# The boot-disk scripts of the image (demo-ota-disk), on a fake sysfs and a
+# disk image file: no root, no device (sfdisk, parted, jq)
+.PHONY: disk-test
+disk-test: ## Test the boot-disk scripts of the image (/dev/demo-ota links, first-boot setup)
+	scripts/disk-test.sh
+
 # The builder installs this kas version (scripts/build-host.sh)
 .PHONY: kas-version
 kas-version: ## Print the pinned kas version
