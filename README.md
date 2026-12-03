@@ -79,6 +79,9 @@ any of the fleet backends below.
 | data | persistent: the fleet's Wi-Fi config, device identity, app data, logs |
 
 - An update is written to the inactive slot, then the device reboots into it.
+- **SD card slot or USB drive:** the same image boots from both, and the device uses
+  only the disk it booted from, even with both plugged in. See
+  [docs/boot-media.md](docs/boot-media.md).
 - **Boot counting + hardware watchdog:** a new slot gets a limited number of boot
   attempts. Only after a health check passes (the app service is up and the device has
   reached the cloud) is the slot marked good. Otherwise the bootloader falls back to the

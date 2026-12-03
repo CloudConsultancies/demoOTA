@@ -24,6 +24,9 @@ architecture, scenarios and roadmap.
 - Image: Yocto (`meta-raspberrypi`) for the Raspberry Pi 4 (arm64), A/B
   updates with RAUC (`meta-rauc-community`). Bundles are signed in CI.
 - Partitions: boot, rootfs A, rootfs B (read-only), data (persistent).
+- Boot media: the same image boots from the SD card slot and from a USB
+  drive (`docs/boot-media.md`). Never name a fixed device (`mmcblk0`,
+  `mmc 0`): U-Boot uses `${devtype} ${devnum}`, Linux `/dev/demo-ota/*`.
 - Automatic rollback is on the device: boot counting + hardware watchdog;
   a slot is marked good only after the health check passes.
 - One image for the whole fleet: nothing device-specific in the image;

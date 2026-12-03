@@ -122,16 +122,17 @@ aws s3 cp --profile demo-k8s \
   --recursive --exclude '*' --include "demo-ota-rpi4-sdcard_$stamp.wic.*"
 ```
 
-Flash it with `bmaptool` (Ubuntu/Debian: `apt install bmap-tools`). It
-finds the block map next to the image and writes only the blocks the map
-lists. Check the device name first (`lsblk`): everything on it is
-overwritten.
+Flash it with `bmaptool` (Ubuntu/Debian: `apt install bmap-tools`) to a
+microSD card or a USB drive: the same image boots from both
+([docs/boot-media.md](boot-media.md)). `bmaptool` finds the block map next
+to the image and writes only the blocks the map lists. Check the device
+name first (`lsblk`): everything on it is overwritten.
 
 ```sh
 sudo bmaptool copy demo-ota-rpi4-sdcard_$stamp.wic.bz2 /dev/sdX
 ```
 
-On the first boot the data partition grows to fill the card. The Pi then
+On the first boot the data partition grows to fill the card or drive. The Pi then
 joins the Wi-Fi, and the web app is reachable at `http://<address>/`. Read
 the address from the router's DHCP leases. The devices all share one
 hostname, so they can't be reached by name.
