@@ -9,6 +9,12 @@ IMAGE_FEATURES += "read-only-rootfs"
 
 IMAGE_INSTALL:append = " rauc"
 
+# The boot disk (SD card slot or USB drive) as /dev/demo-ota/*, used by
+# fstab and RAUC, and its first-boot setup: own disk identifier, data
+# partition grown to the end of the disk. It replaces meta-rauc-raspberrypi's
+# rauc-grow-data-part, which is not installed.
+IMAGE_INSTALL:append = " demo-ota-disk"
+
 # The demo web app (port 80) and /etc/demo-ota/image, the image's colour,
 # version and commit
 IMAGE_INSTALL:append = " demo-ota-app"

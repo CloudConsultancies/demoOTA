@@ -7,5 +7,7 @@ devpts               /dev/pts             devpts     mode=0620,ptmxmode=0666,gid
 tmpfs                /run                 tmpfs      mode=0755,nodev,nosuid,strictatime 0  0
 tmpfs                /var/volatile        tmpfs      defaults              0  0
 
-/dev/mmcblk0p1  /boot   vfat    defaults                  0  0
-/dev/mmcblk0p4  /data   ext4    defaults,x-systemd.growfs 0  2
+# /boot and /data on the disk the system booted from (SD card slot or USB
+# drive): links made by demo-ota-disk (udev), never a device name.
+/dev/demo-ota/boot  /boot   vfat    defaults                  0  0
+/dev/demo-ota/data  /data   ext4    defaults,x-systemd.growfs 0  2

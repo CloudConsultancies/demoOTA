@@ -1,0 +1,15 @@
+[Unit]
+Description=First boot of a demoOTA disk: own disk identifier, data partition to the end of the disk
+DefaultDependencies=no
+Requires=dev-demo\x2dota-disk.device dev-demo\x2dota-data.device
+After=dev-demo\x2dota-disk.device dev-demo\x2dota-data.device
+Before=data.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# No-op once the data partition reaches the end of the disk
+ExecStart=@sbindir@/demo-ota-disk-setup
+
+[Install]
+WantedBy=data.mount

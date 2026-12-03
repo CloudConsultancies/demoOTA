@@ -1,0 +1,49 @@
+#!/bin/sh
+# demo-ota-disk <kernel name>: run by udev (60-demo-ota-disk.rules) for
+# every block device. If the device is the disk the running system booted
+# from, or one of its partitions 1 to 4, prints the name of its link under
+# /dev/demo-ota/; fails otherwise.
+#
+#   disk      the boot disk (mmcblk0 for the SD card slot, sdX for USB)
+#   boot      partition 1   /boot (firmware, U-Boot, uboot.env)
+#   rootfs-a  partition 2   RAUC slot A
+#   rootfs-b  partition 3   RAUC slot B
+#   data      partition 4   /data
+#
+# The boot disk is the disk of the partition mounted at / (U-Boot passes
+# root=PARTUUID= of the slot it booted). No device name, label or UUID is
+# used, so a second disk with a demoOTA image (an SD card and a USB drive
+# both plugged in) never gets these links.
+#
+# DEMO_OTA_SYSFS and DEMO_OTA_MOUNTINFO are for tests (scripts/disk-test.sh).
+sys=${DEMO_OTA_SYSFS:-/sys}
+mountinfo=${DEMO_OTA_MOUNTINFO:-/proc/self/mountinfo}
+
+if [ $# -ne 1 ]; then
+  echo "usage: $0 <kernel name>" >&2
+  exit 2
+fi
+
+# major:minor (3rd field) of the mount at / (5th field)
+root=
+while read -r _ _ majmin _ mnt _; do
+  if [ "$mnt" = / ]; then root=$majmin; fi
+done < "$mountinfo"
+[ -n "$root" ] || exit 1
+rootpart=$(readlink -f "$sys/dev/block/$root") || exit 1
+[ -f "$rootpart/partition" ] || exit 1
+bootdisk=${rootpart%/*}
+
+dev=$(readlink -f "$sys/class/block/$1") || exit 1
+if [ "$dev" = "$bootdisk" ]; then
+  echo disk
+  exit 0
+fi
+[ "${dev%/*}" = "$bootdisk" ] && [ -f "$dev/partition" ] || exit 1
+case $(cat "$dev/partition") in
+  1) echo boot ;;
+  2) echo rootfs-a ;;
+  3) echo rootfs-b ;;
+  4) echo data ;;
+  *) exit 1 ;;
+esac
