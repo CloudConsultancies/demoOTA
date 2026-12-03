@@ -2,8 +2,8 @@
 
 The demoOTA image boots the Raspberry Pi 4 from its microSD slot or from a
 USB drive. It is the same image file for both, with nothing to choose per
-device: flash `demo-ota-rpi4-sdcard_<stamp>.wic.bz2` (the name says "sdcard"
-for historical reasons) to whichever medium you use.
+device: flash green's card image, `demo-ota-rpi4-green-sdcard_<stamp>.wic.xz`
+(the name says "sdcard" for historical reasons), to whichever medium you use.
 
 | Medium | Supported |
 |---|---|
@@ -16,15 +16,18 @@ Pi, with no card to swap.
 
 ## Flashing a USB drive
 
-Download the image and its block map as in
-[docs/wifi.md, Flashing](wifi.md#flashing). Then plug the USB drive (or the
-SD card in its USB adapter) into the PC and find its device name with
-`lsblk`. Everything on it is overwritten.
+Download the image and its block map and flash them as in
+[yocto/README.md, Flashing green](../yocto/README.md#flashing-green): plug
+the USB drive (or the SD card in its USB adapter) into the PC and pick it
+as the target. On Linux, find its device name with `lsblk`. Everything on
+it is overwritten.
 
 ```sh
 lsblk -o NAME,SIZE,MODEL,TRAN      # the USB drive: TRAN usb, e.g. sdb
-sudo bmaptool copy demo-ota-rpi4-sdcard_$stamp.wic.bz2 /dev/sdX
+sudo bmaptool copy demo-ota-rpi4-green-sdcard_$stamp.wic.xz /dev/sdX
 ```
+
+On Windows, Raspberry Pi Imager lists the USB drive under *Choose storage*.
 
 Plug the drive into the Pi and power it on. On the first boot, the data
 partition grows to fill the drive (see [First boot](#first-boot)).

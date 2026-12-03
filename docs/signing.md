@@ -140,7 +140,9 @@ it as a CA key leak (see [If a key leaks](#if-a-key-leaks)).
 The signing key must never reach the builder: the builder runs the whole
 Yocto build, and a branch build runs unreviewed code. So the builder signs
 the bundle with a **throwaway key**, and a separate job re-signs it with the
-release key. A job in the `release` environment gets the OIDC subject
+release key. A build has one bundle per image variant (green, blue, red;
+[yocto/README.md](../yocto/README.md#image-variants)); every step below
+handles each of them. A job in the `release` environment gets the OIDC subject
 `…:environment:release`, which no AWS role trusts, so that job never touches
 AWS. The bundle moves between the jobs of the *Build* workflow
 (`.github/workflows/build.yml`) as a GitHub Actions artifact (kept 1 day).
@@ -150,14 +152,14 @@ AWS. The bundle moves between the jobs of the *Build* workflow
    `/work/build/throwaway-signing/`. The bundle recipe `demo-ota-bundle`
    (compatible `demo-ota-rpi4`, version = image version, verity format,
    the ext4 rootfs of `demo-ota-image`) signs with it. The bundle goes to
-   S3 as `<builds|branches>/<stamp>/unsigned/demo-ota-rpi4-bundle-UNSIGNED_<stamp>.raucb`
+   S3 as `<builds|branches>/<stamp>/<colour>/unsigned/demo-ota-rpi4-<colour>-bundle-UNSIGNED_<stamp>.raucb`
    (names: [infra/build](../infra/build/README.md#what-ends-up-in-s3)). The key is never uploaded
    and goes away with the instance.
 2. **Job `build`** (no environment, build role of its kind). It runs
    `make signing-key-absent`. `make bundle-fetch` downloads the bundle and
    build-info file and checks the bundle's SHA-256. `make
    bundle-check-unsigned` checks that the manifest has the devices'
-   compatible string and the build's version, and that the committed CA
+   compatible string and its variant's version, and that the committed CA
    keyring **refuses** the throwaway signature. For a main build it passes
    the bundle on as an artifact.
 3. **Job `sign`** (environment `release`, main builds only, no AWS
@@ -172,10 +174,10 @@ AWS. The bundle moves between the jobs of the *Build* workflow
 4. **Job `publish`** (no environment, role `demo-ota-build`). It runs `make
    signing-key-absent`, then `make bundle-upload`. That target fetches
    build-info file from S3 again, checks the signed bundle against the CA
-   keyring once more and uploads it to `builds/<stamp>/` as
-   `demo-ota-rpi4-bundle_<stamp>.raucb`. It then adds the bundle's SHA-256
-   and a `signed_bundle` entry (signer, time, workflow run) to the build-info
-   file. The role may write only these two kinds of object; the `UNSIGNED`
+   keyring once more and uploads it to `builds/<stamp>/<colour>/` as
+   `demo-ota-rpi4-<colour>-bundle_<stamp>.raucb`. It then adds the bundle's SHA-256
+   and a `signed_bundle` entry (signer, time, workflow run) to that variant's
+   build-info file. The role may write only these two kinds of object; the `UNSIGNED`
    name doesn't match them. The bucket is versioned, so the builder's
    original build-info file stays as an older version.
 
