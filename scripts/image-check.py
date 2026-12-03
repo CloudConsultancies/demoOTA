@@ -26,6 +26,12 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   masked
 - that the layer holds no certificate or key except the CA certificate
   (the image is device-neutral)
+- the image variant (#23) of the kas overlay this runs with, named by the
+  environment (EXPECT_COLOUR green|blue|red, EXPECT_RED_MODE app|boot; make
+  image-check runs every variant): its colour, the SD card image (wic.xz +
+  bmap) for green only, red broken in the expected way (app: a drop-in
+  makes the web app's service fail; boot: /sbin/init replaced) and the
+  others not broken, and panic=5 on the kernel command line
 """
 import os
 import re
@@ -131,6 +137,42 @@ def check_no_fixed_device():
           f"(found in: {', '.join(sorted(found)) or 'none'})")
 
 
+def check_variant(tinfoil, image, app):
+    """The variant of the kas overlay (#23), as EXPECT_COLOUR/EXPECT_RED_MODE name it."""
+    colour = os.environ.get("EXPECT_COLOUR", "green")
+    mode = os.environ.get("EXPECT_RED_MODE", "app")
+    brk = mode if colour == "red" else ""
+    print(f"\nVariant {colour}" + (f" (failure mode {mode})" if brk else ""))
+
+    check(app.getVar("DEMO_OTA_COLOUR") == colour,
+          f"demo-ota-app: colour is {colour} ({app.getVar('DEMO_OTA_COLOUR')})")
+    check(image.getVar("DEMO_OTA_BREAK") == brk,
+          f"what is broken: '{brk or 'nothing'}' ({image.getVar('DEMO_OTA_BREAK') or 'nothing'})")
+
+    fstypes = image.getVar("IMAGE_FSTYPES").split()
+    wic = sorted(t for t in fstypes if t.startswith("wic"))
+    want = ["wic.bmap", "wic.xz"] if colour == "green" else []
+    check(wic == want, f"SD card image types: {', '.join(want) or 'none'} ({', '.join(wic) or 'none'})")
+
+    # Red, mode app: the drop-in, from this layer, that fails the service
+    dropin = local_file(app, "red-app-fails.conf")
+    with open(dropin) as f:
+        text = f.read()
+    check(in_layer(dropin) and "ExecStartPre=" in text and "exit 1" in text,
+          f"red-app-fails.conf comes from meta-demo-ota and fails the service ({dropin})")
+    check(("red-app-fails.conf" in app.getVar("do_install")) and
+          '"${DEMO_OTA_BREAK}" = "app"' in (app.getVar("do_install", expand=False) or ""),
+          "demo-ota-app installs the drop-in only if DEMO_OTA_BREAK is app")
+
+    # Red, mode boot: init replaced, for that image only
+    post = image.getVar("ROOTFS_POSTPROCESS_COMMAND").split()
+    check(("demo_ota_break_init" in post) == (brk == "boot"),
+          "/sbin/init is replaced " + ("(mode boot)" if brk == "boot" else "in no other image"))
+
+    cmdline = tinfoil.parse_recipe("rpi-cmdline").getVar("CMDLINE").split()
+    check("panic=5" in cmdline, "kernel command line has panic=5 (reboot after a panic)")
+
+
 def check_boot_disk(tinfoil, install):
     """Booting from the SD card slot or a USB drive (#47)."""
     scr = tinfoil.parse_recipe("rpi-u-boot-scr")
@@ -217,8 +259,6 @@ with bb.tinfoil.Tinfoil() as tinfoil:
         module = next(line.split()[1] for line in f if line.startswith("module "))
     check(app.getVar("GO_IMPORT") == module,
           f"demo-ota-app: GO_IMPORT is the module path in app/go.mod ({module})")
-    check(app.getVar("DEMO_OTA_COLOUR") in ("green", "blue", "red"),
-          f"demo-ota-app: colour is green, blue or red ({app.getVar('DEMO_OTA_COLOUR')})")
 
     check("wifi" in features, "distro feature wifi is set")
     for pkg in ("demo-ota-wifi", "linux-firmware-rpidistro-bcm43455"):
@@ -240,6 +280,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
           "25-wlan0.network brings up wlan0 by DHCP")
 
     check_boot_disk(tinfoil, install)
+    check_variant(tinfoil, image, app)
 
     try:
         tinfoil.get_recipe_file("update-bundle")

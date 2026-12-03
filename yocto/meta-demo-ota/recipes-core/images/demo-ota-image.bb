@@ -29,6 +29,33 @@ IMAGE_INSTALL:append = " demo-ota-wifi linux-firmware-rpidistro-bcm43455"
 IMAGE_INSTALL:append = " kernel-image kernel-modules"
 RPI_EXTRA_IMAGE_BOOT_FILES:remove = "${KERNEL_IMAGETYPE}"
 
-# ext4: the slot image for the RAUC bundle (#21); wic: the SD card image
-IMAGE_FSTYPES = "ext4 wic.bz2 wic.bmap"
+# ext4: the slot image for the RAUC bundle (#21); wic: the SD card image,
+# for the green variant only (DEMO_OTA_SDCARD, #23). xz, because Raspberry
+# Pi Imager on Windows opens .xz and not .bz2; bmaptool reads both.
+IMAGE_FSTYPES = "ext4 ${@oe.utils.conditional('DEMO_OTA_SDCARD', '1', 'wic.xz wic.bmap', '', d)}"
 WKS_FILE = "demo-ota-sdimage.wks.in"
+
+# The variants (#23): a known colour, and a known way to break red
+python () {
+    colour = d.getVar('DEMO_OTA_COLOUR')
+    if colour not in ('green', 'blue', 'red'):
+        bb.fatal(f"DEMO_OTA_COLOUR is '{colour}', not green, blue or red")
+    if colour == 'red' and d.getVar('DEMO_OTA_RED_MODE') not in ('app', 'boot'):
+        bb.fatal(f"DEMO_OTA_RED_MODE is '{d.getVar('DEMO_OTA_RED_MODE')}', not app or boot")
+}
+
+# The red image in failure mode "boot" (#23): /sbin/init is a script that
+# exits at once. The kernel panics ("Attempted to kill init"), reboots after
+# 5 s (panic=5, rpi-cmdline.bbappend), and U-Boot counts down the slot's
+# tries until it boots the other slot. systemd never starts.
+ROOTFS_POSTPROCESS_COMMAND += "${@'demo_ota_break_init' if d.getVar('DEMO_OTA_BREAK') == 'boot' else ''}"
+demo_ota_break_init() {
+    rm -f ${IMAGE_ROOTFS}${base_sbindir}/init
+    printf '%s\n' \
+        '#!/bin/sh' \
+        '# demoOTA red image, failure mode boot (#23): init exits on purpose' \
+        'echo "demoOTA red image (failure mode boot): init exits on purpose; the kernel panics and reboots"' \
+        'exit 1' \
+        >${IMAGE_ROOTFS}${base_sbindir}/init
+    chmod 0755 ${IMAGE_ROOTFS}${base_sbindir}/init
+}

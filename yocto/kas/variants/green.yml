@@ -1,0 +1,14 @@
+# Variant green (#23): the default image, flashed once onto the SD card.
+# Overlay on demo-ota.yml:
+#   kas build yocto/kas/demo-ota.yml:yocto/kas/variants/green.yml
+# (make image VARIANT=green). The three variants differ only in what is set
+# here, and their version suffix (scripts/build-host.sh).
+
+header:
+  version: 18
+
+local_conf_header:
+  demo-ota-variant: |
+    DEMO_OTA_COLOUR = "green"
+    # The only variant with an SD card image (.wic.xz + .wic.bmap)
+    DEMO_OTA_SDCARD = "1"
