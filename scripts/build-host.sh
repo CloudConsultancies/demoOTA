@@ -8,23 +8,31 @@
 # From the instance tags (set by scripts/build-remote.sh):
 #                     BuildStamp (the output folder name, scripts/build-stamp.sh;
 #                     checked against the commit after the clone),
-#                     BuildBranch, BuildRun (optional, for the build-info file)
+#                     BuildBranch, BuildRun (optional, for the build-info file),
+#                     BuildVariants (the image variants to build, #23;
+#                     default "green blue red"), BuildRedMode (app|boot,
+#                     default app)
 #
 #   1. host packages, AWS CLI, kas (version pinned in the Makefile)
 #   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
 #   3. caches from S3 into /work (downloads, sstate, hash equivalence DB)
-#   4. a throwaway signing key for the bundle (never uploaded), then
-#      make image (image and bundle), as the unprivileged user builder (bitbake refuses root);
-#      main builds then sync the caches back right away (also after a failed
-#      or timed-out make image), so a later failing step can't lose them
-#   5. checks on the image: RAUC keyring is our CA, os-release has the
-#      version, /etc/demo-ota/image (web app) the version and commit, no
-#      Wi-Fi credentials in the rootfs
-#   6. outputs + the build-info file to <prefix>/<stamp>/, named
-#      demo-ota-rpi4-<what>_<stamp>.<ext> (#41), the throwaway-signed bundle
-#      under <prefix>/<stamp>/unsigned/ (CI re-signs main builds), the SD
-#      card image without Wi-Fi under <prefix>/<stamp>/no-wifi/ (CI writes
-#      the fleet's Wi-Fi into it and publishes it, docs/wifi.md)
+#   4. a throwaway signing key for the bundles (never uploaded), then for
+#      each variant: make image (image and bundle), as the unprivileged user
+#      builder (bitbake refuses root), in the same build directory, so the
+#      variants share the sstate and only what depends on the colour is
+#      built again; its outputs are copied off right away, because the next
+#      variant writes the same deploy names. Main builds then sync the
+#      caches back right away (also after a failed or timed-out make
+#      image), so a later failing step can't lose them
+#   5. checks on each variant's image: RAUC keyring is our CA, os-release
+#      has the variant's version, /etc/demo-ota/image (web app) the version,
+#      commit and colour, red broken the way BuildRedMode says and the
+#      others not, no Wi-Fi credentials in the rootfs
+#   6. outputs + a build-info file per variant to <prefix>/<stamp>/<colour>/,
+#      named demo-ota-rpi4-<colour>-<what>_<stamp>.<ext> (#41), the
+#      throwaway-signed bundle under <colour>/unsigned/ (CI re-signs main
+#      builds), green's SD card image without Wi-Fi under green/no-wifi/
+#      (CI writes the fleet's Wi-Fi into it and publishes it, docs/wifi.md)
 #
 # Every run also writes runs/<instance ID>/build.log (re-uploaded every
 # minute while it runs) and, last, runs/<instance ID>/status.json with the
@@ -73,9 +81,27 @@ STAMP=$(imds tags/instance/BuildStamp 2>/dev/null) || STAMP=""
 [[ $STAMP =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}Z_${BUILD_COMMIT:0:7}(-branch)?$ ]] \
   || { echo "build-host: tag BuildStamp '$STAMP' is not a stamp of $BUILD_COMMIT" >&2; exit 1; }
 
+# The image variants (#23), in build order, and how red is broken
+VARIANTS=$(imds tags/instance/BuildVariants 2>/dev/null) || VARIANTS="green blue red"
+RED_MODE=$(imds tags/instance/BuildRedMode 2>/dev/null) || RED_MODE=app
+read -ra VARIANTS <<<"$VARIANTS"
+((${#VARIANTS[@]} > 0)) || { echo "build-host: tag BuildVariants names no variant" >&2; exit 1; }
+declare -A SEEN=()
+for colour in "${VARIANTS[@]}"; do
+  [[ $colour =~ ^(green|blue|red)$ ]] || { echo "build-host: unknown variant '$colour' (green, blue, red)" >&2; exit 1; }
+  [[ -z ${SEEN[$colour]:-} ]] || { echo "build-host: variant $colour is named twice" >&2; exit 1; }
+  SEEN[$colour]=1
+done
+[[ $RED_MODE =~ ^(app|boot)$ ]] || { echo "build-host: tag BuildRedMode '$RED_MODE' is not app or boot" >&2; exit 1; }
+
+# The version of each variant: <date>+<short sha>.<colour>[.branch]
 SHORT_SHA=${BUILD_COMMIT:0:7}
-VERSION="$(date -u +%Y.%m.%d)+$SHORT_SHA"
-[[ $BUILD_KIND == branch ]] && VERSION+=".branch"
+DATE=$(date -u +%Y.%m.%d)
+declare -A VERSION_OF
+for colour in "${VARIANTS[@]}"; do
+  VERSION_OF[$colour]="$DATE+$SHORT_SHA.$colour"
+  [[ $BUILD_KIND == branch ]] && VERSION_OF[$colour]+=".branch"
+done
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 OUT_S3="s3://$ARTIFACTS_BUCKET/$OUTPUTS_PREFIX/$STAMP"
@@ -119,11 +145,13 @@ finish() {
   echo "=== build-host: finished with exit code $rc (step: $STEP) ==="
   sleep 1 # let tee write the last lines
   upload_log
-  jq -n --argjson rc "$rc" --arg step "$STEP" --arg version "$VERSION" \
+  local versions
+  versions=$(for c in "${VARIANTS[@]}"; do jq -n --arg c "$c" --arg v "${VERSION_OF[$c]}" '{($c): $v}'; done | jq -cs 'add')
+  jq -n --argjson rc "$rc" --arg step "$STEP" --argjson versions "$versions" --arg red_mode "$RED_MODE" \
     --arg kind "$BUILD_KIND" --arg commit "$BUILD_COMMIT" --arg instance "$INSTANCE_ID" \
     --arg type "$INSTANCE_TYPE" --arg started "$STARTED" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg outputs "$OUT_S3/" --argjson seconds "$(timings_json)" \
-    '{exit_code: $rc, failed_step: (if $rc == 0 then null else $step end), version: $version,
+    '{exit_code: $rc, failed_step: (if $rc == 0 then null else $step end), versions: $versions, red_mode: $red_mode,
       build_kind: $kind, commit: $commit, instance_id: $instance, instance_type: $type,
       started: $started, finished: $finished, outputs: $outputs, seconds: $seconds}' \
     > "$WORK/status.json"
@@ -135,7 +163,10 @@ trap finish EXIT
 
 as_builder() { runuser -u "$BUILD_USER" -- env HOME="/home/$BUILD_USER" LANG=en_US.UTF-8 PATH="/opt/kas/bin:$PATH" "$@"; }
 
-echo "build-host: $BUILD_KIND build of $BUILD_COMMIT (version $VERSION) on $INSTANCE_ID ($INSTANCE_TYPE)"
+echo "build-host: $BUILD_KIND build of $BUILD_COMMIT on $INSTANCE_ID ($INSTANCE_TYPE)"
+for colour in "${VARIANTS[@]}"; do
+  echo "  variant $colour: version ${VERSION_OF[$colour]}$([[ $colour == red ]] && echo ", failure mode $RED_MODE")"
+done
 
 # --- 1. Host ----------------------------------------------------------------
 step "host packages"
@@ -257,29 +288,98 @@ throwaway_key() {
 }
 throwaway_key
 
-step "make image"
-budget=$(build_budget)
-((budget > 600)) || { echo "build-host: only ${budget} s left before the time limit" >&2; exit 1; }
-echo "make image may run $((budget / 60)) min ($RESERVE_MIN min kept for the uploads before the time limit)"
-t0=$SECONDS
+# --- Outputs of a variant -----------------------------------------------------
+# The stable deploy names are symlinks to the timestamped files of the
+# variant built last: each variant's outputs are copied off right after its
+# build. Published under self-describing names (#41) in <colour>/; each
+# file's Yocto name goes into the variant's build-info file.
+DEPLOY=$BUILD_DIR/tmp/deploy/images/$MACHINE
+BASE=$IMAGE-$MACHINE.rootfs
+declare -A DEPLOY_NAME
+publish() { # publish <deploy name> <output path>
+  cp -L "$DEPLOY/$1" "$OUT_DIR/$2" || { echo "build-host: missing output $1" >&2; return 1; }
+  DEPLOY_NAME[$2]=$1
+}
+# Output paths of a variant, relative to OUT_DIR:
+# the rootfs files (+ .ext4, .manifest, .spdx.tar.zst, ...)
+rootfs_of() { echo "$1/$(out_name "$1-rootfs")"; }
+# green only: .wic.xz and .wic.bmap, one base, so bmaptool finds the map.
+# Without the fleet's Wi-Fi, which the builder never sees: kept apart under
+# no-wifi/, and the name says so (CI publishes the card with Wi-Fi,
+# scripts/sdcard-wifi.sh)
+sdcard_of() { echo "$1/no-wifi/$(out_name "$1-sdcard-NO-WIFI")"; }
+# Signed with the throwaway key only: kept apart under unsigned/, and the
+# name says so when the file travels without its folder
+bundle_of() { echo "$1/unsigned/$(out_name "$1-bundle-UNSIGNED").raucb"; }
+info_of() { echo "$1/$(out_name "$1-build-info").json"; }
+
+collect() { # collect <colour>: copy the variant's outputs off the deploy directory
+  local colour=$1 rootfs sdcard link ext f want
+  rootfs=$(rootfs_of "$colour")
+  sdcard=$(sdcard_of "$colour")
+  mkdir -p "$OUT_DIR/$colour/unsigned"
+  [[ $colour == green ]] && mkdir -p "$OUT_DIR/$colour/no-wifi"
+  while IFS= read -r -d '' link; do
+    ext=${link#"$BASE."}
+    case $ext in
+      # Only green has an SD card image; after a green build its links are
+      # still there when blue or red is built
+      wic*) [[ $colour == green ]] || continue
+        publish "$link" "$sdcard.$ext" || return 1 ;;
+      *) publish "$link" "$rootfs.$ext" || return 1 ;;
+    esac
+  done < <(find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -printf '%f\0')
+  want=("$rootfs.ext4" "$rootfs.manifest")
+  [[ $colour == green ]] && want+=("$sdcard.wic.xz" "$sdcard.wic.bmap")
+  for f in "${want[@]}"; do
+    [[ -f $OUT_DIR/$f ]] || { echo "build-host: missing output $f" >&2; return 1; }
+  done
+  publish "$BUNDLE-$MACHINE.raucb" "$(bundle_of "$colour")"
+}
+
+# --- 4. Build ---------------------------------------------------------------
+# The variants one after another, in the same build directory: they share
+# the sstate, so after the first one only what depends on the colour and
+# the version is built again (the web app's install, os-release, the image,
+# the bundle).
+failed_step=""
 build_rc=0
-as_builder env KAS_WORK_DIR="$WORK" DL_DIR="$WORK/downloads" SSTATE_DIR="$WORK/sstate-cache" \
-  DEMO_OTA_VERSION="$VERSION" DEMO_OTA_COMMIT="$BUILD_COMMIT" timeout --signal=INT --kill-after=10m "$budget" \
-  make -C "$REPO_DIR" image || build_rc=$?
-SECONDS_OF[build]=$((SECONDS - t0))
+for colour in "${VARIANTS[@]}"; do
+  step "make image VARIANT=$colour"
+  budget=$(build_budget)
+  if ((budget <= 600)); then
+    echo "build-host: only ${budget} s left before the time limit" >&2
+    build_rc=124
+    break
+  fi
+  echo "make image may run $((budget / 60)) min ($RESERVE_MIN min kept for the uploads before the time limit)"
+  t0=$SECONDS
+  as_builder env KAS_WORK_DIR="$WORK" DL_DIR="$WORK/downloads" SSTATE_DIR="$WORK/sstate-cache" \
+    DEMO_OTA_VERSION="${VERSION_OF[$colour]}" DEMO_OTA_COMMIT="$BUILD_COMMIT" \
+    timeout --signal=INT --kill-after=10m "$budget" \
+    make -C "$REPO_DIR" image VARIANT="$colour" RED_MODE="$RED_MODE" || build_rc=$?
+  SECONDS_OF[build_$colour]=$((SECONDS - t0))
+  ((build_rc == 0)) || break
+  if ! collect "$colour"; then
+    build_rc=1
+    failed_step="outputs of $colour"
+    break
+  fi
+done
 
 if ((build_rc != 0)); then
   if ((build_rc == 124 || build_rc == 137)); then
-    echo "build-host: make image ran out of time ($((budget / 60)) min)" >&2
-  else
-    echo "build-host: make image failed (exit $build_rc)" >&2
+    echo "build-host: make image ran out of time (variant $colour)" >&2
+  elif [[ -z $failed_step ]]; then
+    echo "build-host: make image failed for variant $colour (exit $build_rc)" >&2
   fi
+  failed_step=${failed_step:-"make image VARIANT=$colour"}
   if [[ $BUILD_KIND == main ]]; then
     step "caches to S3 (what was built so far)"
     timed cache_up sync_up
     echo "build-host: the caches hold the tasks that finished; a re-run continues from there" >&2
   fi
-  STEP="make image"
+  STEP=$failed_step
   exit "$build_rc"
 fi
 
@@ -290,108 +390,123 @@ if [[ $BUILD_KIND == main ]]; then
   timed cache_up sync_up
 fi
 
-# --- 5. Checks and outputs --------------------------------------------------
-step "outputs"
-DEPLOY=$BUILD_DIR/tmp/deploy/images/$MACHINE
-BASE=$IMAGE-$MACHINE.rootfs
-# Published under self-describing names (#41); each file's Yocto name goes
-# into the build-info file
-ROOTFS=$(out_name rootfs)    # .ext4, .manifest, .spdx.tar.zst, ...
-# .wic.bz2 and .wic.bmap: one base, so bmaptool finds the map. Without the
-# fleet's Wi-Fi, which the builder never sees: kept apart under no-wifi/,
-# and the name says so (CI publishes the card with Wi-Fi, scripts/sdcard-wifi.sh)
-SDCARD=no-wifi/$(out_name sdcard-NO-WIFI)
-UNSIGNED_BUNDLE=unsigned/$(out_name bundle-UNSIGNED).raucb
-INFO_FILE=$(out_name build-info).json
-declare -A DEPLOY_NAME
-publish() { # publish <deploy name> <output path>
-  cp -L "$DEPLOY/$1" "$OUT_DIR/$2" || { echo "build-host: missing output $1" >&2; exit 1; }
-  DEPLOY_NAME[$2]=$1
+# --- 5. Checks ----------------------------------------------------------------
+# The red image's drop-in for failure mode app (demo-ota-app recipe). The
+# image is usrmerge (scarthgap's systemd), so units are under /usr/lib.
+DROPIN=/usr/lib/systemd/system/demo-ota-app.service.d/red-app-fails.conf
+
+check_image() { # check_image <colour>
+  local colour=$1 version=${VERSION_OF[$1]} ext4 dir brk="" os_version os_version_id wifi
+  ext4=$OUT_DIR/$(rootfs_of "$colour").ext4
+  dir=$WORK/check-$colour
+  mkdir -p "$dir"
+  fail() { echo "build-host: $colour: $*" >&2; exit 1; }
+  echo "--- variant $colour (version $version)"
+
+  debugfs -R "cat /etc/rauc/ca.cert.pem" "$ext4" >"$dir/keyring.pem" 2>/dev/null
+  cmp -s "$dir/keyring.pem" "$REPO_DIR/yocto/meta-demo-ota/recipes-core/rauc/files/ca.cert.pem" \
+    || fail "the image's RAUC keyring is not the demoOTA CA certificate"
+  echo "ok  RAUC keyring /etc/rauc/ca.cert.pem is the demoOTA CA certificate"
+
+  # Poky writes VERSION="<DISTRO_VERSION> (<DISTRO_CODENAME>)" and
+  # VERSION_ID=<DISTRO_VERSION> with "+" replaced by "-" (os-release format)
+  debugfs -R "cat /usr/lib/os-release" "$ext4" >"$dir/os-release" 2>/dev/null
+  os_version=$(sed -n 's/^VERSION=//p' "$dir/os-release")
+  os_version_id=$(sed -n 's/^VERSION_ID=//p' "$dir/os-release")
+  if [[ $os_version_id != "${version//+/-}" ]] ||
+    [[ $os_version != "\"$version\"" && $os_version != "\"$version ("*")\"" ]]; then
+    cat "$dir/os-release" >&2
+    fail "os-release does not have VERSION=\"$version (<codename>)\" and VERSION_ID=${version//+/-}"
+  fi
+  echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$dir/os-release" | tr '\n' ' ')"
+
+  # The web app's values (demo-ota-app recipe): this variant's version and
+  # colour, this build's commit
+  debugfs -R "cat /etc/demo-ota/image" "$ext4" >"$dir/demo-ota-image" 2>/dev/null
+  if ! grep -qxF "VERSION=$version" "$dir/demo-ota-image" ||
+    ! grep -qxF "COMMIT=$BUILD_COMMIT" "$dir/demo-ota-image" ||
+    ! grep -qxF "COLOUR=$colour" "$dir/demo-ota-image"; then
+    cat "$dir/demo-ota-image" >&2
+    fail "/etc/demo-ota/image does not have VERSION=$version, COMMIT=$BUILD_COMMIT and COLOUR=$colour"
+  fi
+  echo "ok  /etc/demo-ota/image: $(grep -v '^#' "$dir/demo-ota-image" | tr '\n' ' ')"
+
+  # Broken the way the variant should be, and the others not (#23)
+  [[ $colour == red ]] && brk=$RED_MODE
+  debugfs -R "stat /sbin/init" "$ext4" >"$dir/init-stat" 2>/dev/null
+  debugfs -R "cat /sbin/init" "$ext4" >"$dir/init" 2>/dev/null
+  if [[ $brk == boot ]]; then
+    grep -q 'failure mode boot' "$dir/init" || fail "/sbin/init is not the init that exits (failure mode boot)"
+    echo "ok  /sbin/init exits at once (failure mode boot)"
+  else
+    grep -q 'Type: symlink' "$dir/init-stat" || fail "/sbin/init is not the symlink to systemd"
+    echo "ok  /sbin/init is the symlink to systemd"
+  fi
+  debugfs -R "cat $DROPIN" "$ext4" >"$dir/dropin" 2>/dev/null
+  if [[ $brk == app ]]; then
+    grep -q '^ExecStartPre=.*exit 1' "$dir/dropin" || fail "$DROPIN is missing (failure mode app)"
+    echo "ok  $DROPIN makes the web app fail (failure mode app)"
+  else
+    [[ ! -s $dir/dropin ]] || fail "the image has $DROPIN, which makes the web app fail"
+    echo "ok  no drop-in makes the web app fail"
+  fi
+
+  # The fleet's Wi-Fi is never in the rootfs (and so never in a bundle): the
+  # mount point /data is empty, and no file in /etc has a network name or key
+  # (ssid=, psk=; poky's /etc/wpa_supplicant.conf has only an open network
+  # block without them). CI writes them into the SD card's data partition.
+  debugfs -R "ls -p /data" "$ext4" 2>/dev/null >"$dir/data-ls"
+  if awk -F/ 'NF > 5 && $6 != "." && $6 != ".."' "$dir/data-ls" | grep -q .; then
+    cat "$dir/data-ls" >&2
+    fail "the rootfs has files in /data, which is the data partition's mount point"
+  fi
+  mkdir -p "$dir/rootfs-etc"
+  debugfs -R "rdump /etc $dir/rootfs-etc" "$ext4" >/dev/null 2>&1
+  [[ -f $dir/rootfs-etc/etc/demo-ota/image ]] || fail "could not copy /etc out of the rootfs"
+  if wifi=$(grep -rlE '^[[:space:]]*(ssid|psk)=' "$dir/rootfs-etc"); then
+    fail "the rootfs has Wi-Fi credentials in: $wifi"
+  fi
+  echo "ok  no Wi-Fi credentials in the rootfs (/data empty, no ssid= or psk= in /etc)"
 }
-# The stable names are symlinks to the timestamped files: copy their targets
-mkdir -p "$OUT_DIR/no-wifi"
-while IFS= read -r -d '' link; do
-  ext=${link#"$BASE."}
-  case $ext in
-    wic*) publish "$link" "$SDCARD.$ext" ;;
-    *) publish "$link" "$ROOTFS.$ext" ;;
-  esac
-done < <(find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -printf '%f\0')
-for f in "$ROOTFS.ext4" "$ROOTFS.manifest" "$SDCARD.wic.bz2" "$SDCARD.wic.bmap"; do
-  [[ -f $OUT_DIR/$f ]] || { echo "build-host: missing output $f" >&2; exit 1; }
+
+step "checks on the images"
+for colour in "${VARIANTS[@]}"; do
+  check_image "$colour"
 done
-# Signed with the throwaway key only: kept apart under unsigned/, and the
-# name says so when the file travels without its folder
-mkdir -p "$OUT_DIR/unsigned"
-publish "$BUNDLE-$MACHINE.raucb" "$UNSIGNED_BUNDLE"
 
-step "checks on the image"
-debugfs -R "cat /etc/rauc/ca.cert.pem" "$OUT_DIR/$ROOTFS.ext4" >"$WORK/keyring.pem" 2>/dev/null
-cmp -s "$WORK/keyring.pem" "$REPO_DIR/yocto/meta-demo-ota/recipes-core/rauc/files/ca.cert.pem" \
-  || { echo "build-host: the image's RAUC keyring is not the demoOTA CA certificate" >&2; exit 1; }
-echo "ok  RAUC keyring /etc/rauc/ca.cert.pem is the demoOTA CA certificate"
-# Poky writes VERSION="<DISTRO_VERSION> (<DISTRO_CODENAME>)" and
-# VERSION_ID=<DISTRO_VERSION> with "+" replaced by "-" (os-release format)
-debugfs -R "cat /usr/lib/os-release" "$OUT_DIR/$ROOTFS.ext4" >"$WORK/os-release" 2>/dev/null
-os_version=$(sed -n 's/^VERSION=//p' "$WORK/os-release")
-os_version_id=$(sed -n 's/^VERSION_ID=//p' "$WORK/os-release")
-if [[ $os_version_id != "${VERSION//+/-}" ]] ||
-  [[ $os_version != "\"$VERSION\"" && $os_version != "\"$VERSION ("*")\"" ]]; then
-  echo "build-host: os-release does not have VERSION=\"${VERSION} (<codename>)\" and VERSION_ID=${VERSION//+/-}:" >&2
-  cat "$WORK/os-release" >&2
-  exit 1
-fi
-echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$WORK/os-release" | tr '\n' ' ')"
-# The web app's values (demo-ota-app recipe): this build's version and
-# commit, and a colour it knows
-debugfs -R "cat /etc/demo-ota/image" "$OUT_DIR/$ROOTFS.ext4" >"$WORK/demo-ota-image" 2>/dev/null
-if ! grep -qxF "VERSION=$VERSION" "$WORK/demo-ota-image" ||
-  ! grep -qxF "COMMIT=$BUILD_COMMIT" "$WORK/demo-ota-image" ||
-  ! grep -qxE "COLOUR=(green|blue|red)" "$WORK/demo-ota-image"; then
-  echo "build-host: /etc/demo-ota/image does not have VERSION=$VERSION, COMMIT=$BUILD_COMMIT and COLOUR=green|blue|red:" >&2
-  cat "$WORK/demo-ota-image" >&2
-  exit 1
-fi
-echo "ok  /etc/demo-ota/image: $(grep -v '^#' "$WORK/demo-ota-image" | tr '\n' ' ')"
-# The fleet's Wi-Fi is never in the rootfs (and so never in a bundle): the
-# mount point /data is empty, and no file in /etc has a network name or key
-# (ssid=, psk=; poky's /etc/wpa_supplicant.conf has only an open network
-# block without them). CI writes them into the SD card's data partition.
-debugfs -R "ls -p /data" "$OUT_DIR/$ROOTFS.ext4" 2>/dev/null >"$WORK/data-ls"
-if awk -F/ 'NF > 5 && $6 != "." && $6 != ".."' "$WORK/data-ls" | grep -q .; then
-  echo "build-host: the rootfs has files in /data, which is the data partition's mount point:" >&2
-  cat "$WORK/data-ls" >&2
-  exit 1
-fi
-mkdir -p "$WORK/rootfs-etc"
-debugfs -R "rdump /etc $WORK/rootfs-etc" "$OUT_DIR/$ROOTFS.ext4" >/dev/null 2>&1
-[[ -f $WORK/rootfs-etc/etc/demo-ota/image ]] || { echo "build-host: could not copy /etc out of the rootfs" >&2; exit 1; }
-if wifi=$(grep -rlE '^[[:space:]]*(ssid|psk)=' "$WORK/rootfs-etc"); then
-  echo "build-host: the rootfs has Wi-Fi credentials in: $wifi" >&2
-  exit 1
-fi
-echo "ok  no Wi-Fi credentials in the rootfs (/data empty, no ssid= or psk= in /etc)"
+# --- 6. Build-info files and upload ---------------------------------------------
+# One per variant, in its folder: files: {<name in the folder>: {sha256, deploy_name}}
+write_info() { # write_info <colour>
+  local colour=$1 info f
+  info=$(info_of "$colour")
+  (
+    cd "$OUT_DIR/$colour"
+    find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum -- | jq -R 'split("  ") | {(.[1]): {sha256: .[0]}}' | jq -s 'add'
+  ) >"$WORK/hashes-$colour.json"
+  for f in "${!DEPLOY_NAME[@]}"; do
+    [[ $f == "$colour/"* ]] || continue
+    jq -n --arg f "${f#"$colour/"}" --arg d "${DEPLOY_NAME[$f]}" '{($f): {deploy_name: $d}}'
+  done | jq -s 'add // {}' >"$WORK/deploy-names-$colour.json"
+  jq -n --arg commit "$BUILD_COMMIT" --arg branch "$BRANCH" --arg kind "$BUILD_KIND" \
+    --arg version "${VERSION_OF[$colour]}" --arg colour "$colour" --arg red_mode "$RED_MODE" \
+    --arg started "$STARTED" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg run "$RUN_URL" --arg instance "$INSTANCE_ID" --arg type "$INSTANCE_TYPE" \
+    --arg machine "$MACHINE" --arg image "$IMAGE" --arg stamp "$STAMP" \
+    --arg prefix "$OUTPUTS_PREFIX/$STAMP/$colour/" --arg variants "${VARIANTS[*]}" \
+    --slurpfile files "$WORK/hashes-$colour.json" --slurpfile names "$WORK/deploy-names-$colour.json" \
+    '{commit: $commit, branch: $branch, build_kind: $kind, version: $version,
+      colour: $colour, red_mode: (if $colour == "red" then $red_mode else null end),
+      variants: ($variants | split(" ")), stamp: $stamp,
+      output_prefix: $prefix, build_started: $started, build_time: $built, workflow_run: $run,
+      builder: {instance_id: $instance, instance_type: $type},
+      machine: $machine, image: $image, files: ($files[0] * $names[0])}' >"$OUT_DIR/$info"
+  cat "$OUT_DIR/$info"
+}
 
-step "build-info file $INFO_FILE"
-# files: {<published name>: {sha256, deploy_name}}
-(
-  cd "$OUT_DIR"
-  find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum -- | jq -R 'split("  ") | {(.[1]): {sha256: .[0]}}' | jq -s 'add' >"$WORK/hashes.json"
-)
-for f in "${!DEPLOY_NAME[@]}"; do
-  jq -n --arg f "$f" --arg d "${DEPLOY_NAME[$f]}" '{($f): {deploy_name: $d}}'
-done | jq -s 'add' >"$WORK/deploy-names.json"
-jq -n --arg commit "$BUILD_COMMIT" --arg branch "$BRANCH" --arg kind "$BUILD_KIND" \
-  --arg version "$VERSION" --arg started "$STARTED" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --arg run "$RUN_URL" --arg instance "$INSTANCE_ID" --arg type "$INSTANCE_TYPE" \
-  --arg machine "$MACHINE" --arg image "$IMAGE" --arg stamp "$STAMP" \
-  --arg prefix "$OUTPUTS_PREFIX/$STAMP/" \
-  --slurpfile files "$WORK/hashes.json" --slurpfile names "$WORK/deploy-names.json" \
-  '{commit: $commit, branch: $branch, build_kind: $kind, version: $version, stamp: $stamp,
-    output_prefix: $prefix, build_started: $started, build_time: $built, workflow_run: $run,
-    builder: {instance_id: $instance, instance_type: $type},
-    machine: $machine, image: $image, files: ($files[0] * $names[0])}' >"$OUT_DIR/$INFO_FILE"
-cat "$OUT_DIR/$INFO_FILE"
+for colour in "${VARIANTS[@]}"; do
+  step "build-info file $(info_of "$colour")"
+  write_info "$colour"
+done
 
 step "upload outputs to $OUT_S3/"
 timed outputs_up aws s3 cp --only-show-errors --recursive "$OUT_DIR/" "$OUT_S3/"

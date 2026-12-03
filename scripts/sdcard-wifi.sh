@@ -23,11 +23,12 @@
 #                                   variable, read from the file WIFI_FILE
 #                                   (default ~/demo-ota-wifi.env)
 #
-# Files, under SDCARD_DIR (default build/sdcard), with the names they have
-# in S3 (scripts/build-stamp.sh, #41):
-#   no-wifi/demo-ota-rpi4-sdcard-NO-WIFI_<stamp>.wic.bz2, .wic.bmap  (builder)
-#   demo-ota-rpi4-sdcard_<stamp>.wic.bz2, .wic.bmap                  (write)
-#   demo-ota-rpi4-build-info_<stamp>.json                            (builder)
+# Only the green variant has an SD card image (#23). Files, under
+# SDCARD_DIR (default build/sdcard), with the names they have in S3 under
+# <builds|branches>/<stamp>/ (scripts/build-stamp.sh, #41):
+#   green/no-wifi/demo-ota-rpi4-green-sdcard-NO-WIFI_<stamp>.wic.xz, .wic.bmap  (builder)
+#   green/demo-ota-rpi4-green-sdcard_<stamp>.wic.xz, .wic.bmap                  (write)
+#   green/demo-ota-rpi4-green-build-info_<stamp>.json                           (builder)
 #
 # Environment:
 #   WIFI_SSID, WIFI_PASSWORD  the fleet's Wi-Fi (CI: GitHub secrets)
@@ -37,7 +38,8 @@
 #   BUILD_KIND            main|branch, for the names (default: main; fetch
 #                         takes it as its argument)
 #   BUNDLE_DIR            where make bundle-fetch put the throwaway-signed
-#                         bundle (default build/bundle): write checks its rootfs
+#                         bundles (default build/bundle): write checks the
+#                         rootfs of green's
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (fetch, upload)
 #   AWS_REGION            default eu-north-1
 #
@@ -56,6 +58,8 @@ BUNDLE_DIR="${BUNDLE_DIR:-build/bundle}"
 # the data partition is mounted at /data
 CONF_IN_DATA=/network/wpa_supplicant-wlan0.conf
 COUNTRY=${WIFI_COUNTRY:-DE}
+# The variant with the SD card image (DEMO_OTA_SDCARD, yocto/kas/variants/)
+COLOUR=green
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -91,28 +95,30 @@ names() {
   [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || die "BUILD_COMMIT must be a full commit SHA, not '$COMMIT'"
   local stamp=("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND")
   STAMP=$("${stamp[@]}")
-  NOWIFI_NAME=no-wifi/$("${stamp[@]}" sdcard-NO-WIFI)   # + .wic.bz2 / .wic.bmap
-  CARD_NAME=$("${stamp[@]}" sdcard)
-  INFO_NAME=$("${stamp[@]}" build-info).json
-  BUNDLE="$BUNDLE_DIR/unsigned/$("${stamp[@]}" bundle-UNSIGNED).raucb"
-  NOWIFI="$DIR/$NOWIFI_NAME"
-  CARD="$DIR/$CARD_NAME"
-  INFO="$DIR/$INFO_NAME"
+  # The names are relative to the variant's folder, <stamp>/green/
+  OUT_PREFIX=$PREFIX/$STAMP/$COLOUR
+  NOWIFI_NAME=no-wifi/$("${stamp[@]}" "$COLOUR-sdcard-NO-WIFI")   # + .wic.xz / .wic.bmap
+  CARD_NAME=$("${stamp[@]}" "$COLOUR-sdcard")
+  INFO_NAME=$("${stamp[@]}" "$COLOUR-build-info").json
+  BUNDLE="$BUNDLE_DIR/$COLOUR/unsigned/$("${stamp[@]}" "$COLOUR-bundle-UNSIGNED").raucb"
+  NOWIFI="$DIR/$COLOUR/$NOWIFI_NAME"
+  CARD="$DIR/$COLOUR/$CARD_NAME"
+  INFO="$DIR/$COLOUR/$INFO_NAME"
 }
 
 TMP=""
 tmpdir() {
   [[ -n $TMP ]] && return
   # Next to the card, not in /tmp: the uncompressed card is ~2.4 GB (sparse)
-  mkdir -p "$DIR"
-  TMP="$(mktemp -d "$DIR/tmp.XXXXXX")"
+  mkdir -p "$DIR/$COLOUR"
+  TMP="$(mktemp -d "$DIR/$COLOUR/tmp.XXXXXX")"
   trap 'rm -rf -- "$TMP"' EXIT
 }
 
 need() {
   local t
   for t in "$@"; do
-    command -v "$t" >/dev/null || die "$t not found (Ubuntu: apt-get install bmap-tools e2fsprogs fdisk python3 lbzip2 squashfs-tools)"
+    command -v "$t" >/dev/null || die "$t not found (Ubuntu: apt-get install bmap-tools e2fsprogs fdisk python3 xz-utils squashfs-tools)"
   done
 }
 
@@ -126,16 +132,16 @@ sha_of() { # sha_of <build-info key>: SHA-256 the build-info file has for it
 fetch() {
   local bucket out f want got
   bucket=${AWS_ARTIFACTS_BUCKET:?Set AWS_ARTIFACTS_BUCKET (the artifacts bucket)}
-  out="s3://$bucket/$PREFIX/$STAMP"
-  mkdir -p "$DIR/no-wifi"
+  out="s3://$bucket/$OUT_PREFIX"
+  mkdir -p "$DIR/$COLOUR/no-wifi"
   s3 cp --only-show-errors "$out/$INFO_NAME" "$INFO"
   [[ $(jq -r .commit "$INFO") == "$COMMIT" ]] || die "$INFO_NAME is not the one of $COMMIT"
-  for f in "$NOWIFI_NAME.wic.bz2" "$NOWIFI_NAME.wic.bmap"; do
-    s3 cp --only-show-errors "$out/$f" "$DIR/$f"
+  for f in "$NOWIFI_NAME.wic.xz" "$NOWIFI_NAME.wic.bmap"; do
+    s3 cp --only-show-errors "$out/$f" "$DIR/$COLOUR/$f"
     want=$(sha_of "$f")
-    got=$(sha256sum "$DIR/$f" | cut -d' ' -f1)
+    got=$(sha256sum "$DIR/$COLOUR/$f" | cut -d' ' -f1)
     [[ -n $want && $got == "$want" ]] || die "SHA-256 of $f ($got) is not the one in $INFO_NAME (${want:-none})"
-    echo "Fetched $PREFIX/$STAMP/$f (sha256 $got)"
+    echo "Fetched $OUT_PREFIX/$f (sha256 $got)"
   done
 }
 
@@ -241,19 +247,17 @@ check_conf() { # check_conf <card> <conf>
 }
 
 write() {
-  need bmaptool debugfs e2fsck sfdisk unsquashfs jq od
-  local bz2=lbzip2
-  command -v lbzip2 >/dev/null || bz2=bzip2
+  need bmaptool debugfs e2fsck sfdisk unsquashfs jq od xz
   check_secrets
-  [[ -f $NOWIFI.wic.bz2 && -f $NOWIFI.wic.bmap ]] || die "no card at $NOWIFI.wic.bz2: run make sdcard-fetch first"
+  [[ -f $NOWIFI.wic.xz && -f $NOWIFI.wic.bmap ]] || die "no card at $NOWIFI.wic.xz: run make sdcard-fetch first"
   tmpdir
   local wic="$TMP/card.wic" conf="$TMP/wpa_supplicant-wlan0.conf" off size label fs
 
   # Unpacked by bmaptool: only the mapped blocks are written, so the file
   # stays sparse and the new block map lists what the old one did, plus
   # the blocks written below. bmaptool also checks the old map's checksums.
-  echo "Unpacking $NOWIFI_NAME.wic.bz2"
-  bmaptool -q copy --bmap "$NOWIFI.wic.bmap" "$NOWIFI.wic.bz2" "$wic"
+  echo "Unpacking $NOWIFI_NAME.wic.xz"
+  bmaptool -q copy --bmap "$NOWIFI.wic.bmap" "$NOWIFI.wic.xz" "$wic"
   [[ $(sfdisk --json "$wic" | jq '.partitiontable.partitions | length') == 4 ]] \
     || die "the card does not have 4 partitions"
   read -r off size < <(part "$wic" 4)
@@ -284,38 +288,39 @@ EOF
   check_bundle
 
   echo "New block map and compressed card"
-  rm -f -- "$CARD.wic.bz2" "$CARD.wic.bmap"
+  rm -f -- "$CARD.wic.xz" "$CARD.wic.bmap"
   bmaptool -q create -o "$CARD.wic.bmap" "$wic"
-  "$bz2" -c "$wic" >"$CARD.wic.bz2"
+  # All cores; .xz because Raspberry Pi Imager (Windows) opens it, and .bz2 not
+  xz -T0 -c "$wic" >"$CARD.wic.xz"
   rm -f -- "$wic"
 
   # As a flash with bmaptool does it: the new map's checksums match the
   # compressed card, and the config is among the blocks it copies
-  bmaptool -q copy --bmap "$CARD.wic.bmap" "$CARD.wic.bz2" "$wic"
+  bmaptool -q copy --bmap "$CARD.wic.bmap" "$CARD.wic.xz" "$wic"
   check_conf "$wic" "$conf" || exit 1
   check_key "$wic" >/dev/null
   rm -f -- "$wic"
-  echo "ok  a bmaptool copy of $CARD_NAME.wic.bz2 with its new block map has the config"
-  ls -l "$CARD.wic.bz2" "$CARD.wic.bmap"
+  echo "ok  a bmaptool copy of $CARD_NAME.wic.xz with its new block map has the config"
+  ls -l "$CARD.wic.xz" "$CARD.wic.bmap"
 }
 
 # --- upload ---------------------------------------------------------------------
 upload() {
   local bucket out run_url="" wic_sha bmap_sha f
   bucket=${AWS_ARTIFACTS_BUCKET:?Set AWS_ARTIFACTS_BUCKET (the artifacts bucket)}
-  out="s3://$bucket/$PREFIX/$STAMP"
-  [[ -f $CARD.wic.bz2 && -f $CARD.wic.bmap ]] || die "no card at $CARD.wic.bz2: run make sdcard-wifi first"
+  out="s3://$bucket/$OUT_PREFIX"
+  [[ -f $CARD.wic.xz && -f $CARD.wic.bmap ]] || die "no card at $CARD.wic.xz: run make sdcard-wifi first"
   tmpdir
   # The build-info file from S3, as it is now
   s3 cp --only-show-errors "$out/$INFO_NAME" "$INFO"
   [[ $(jq -r .commit "$INFO") == "$COMMIT" ]] || die "$INFO_NAME is not the one of $COMMIT"
-  wic_sha=$(sha256sum "$CARD.wic.bz2" | cut -d' ' -f1)
+  wic_sha=$(sha256sum "$CARD.wic.xz" | cut -d' ' -f1)
   bmap_sha=$(sha256sum "$CARD.wic.bmap" | cut -d' ' -f1)
   [[ -n ${GITHUB_RUN_ID:-} ]] && run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
   # The copy without Wi-Fi leaves the file list (it is deleted below); its
   # hash stays as the source of the published card
-  jq --arg card "$CARD_NAME.wic.bz2" --arg bmap "$CARD_NAME.wic.bmap" \
-    --arg from "$NOWIFI_NAME.wic.bz2" --arg from_bmap "$NOWIFI_NAME.wic.bmap" \
+  jq --arg card "$CARD_NAME.wic.xz" --arg bmap "$CARD_NAME.wic.bmap" \
+    --arg from "$NOWIFI_NAME.wic.xz" --arg from_bmap "$NOWIFI_NAME.wic.bmap" \
     --arg sha "$wic_sha" --arg bmap_sha "$bmap_sha" --arg country "$COUNTRY" \
     --arg conf "/data$CONF_IN_DATA" --arg run "$run_url" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '.files[$from] as $src
@@ -325,16 +330,16 @@ upload() {
      | .sdcard_wifi = {file: $card, config: $conf, country: $country, written_at: $at, workflow_run: $run}' \
     "$INFO" >"$TMP/build-info.json"
   # The card first: the build-info file never names a card that isn't there
-  s3 cp --only-show-errors "$CARD.wic.bz2" "$out/$CARD_NAME.wic.bz2"
+  s3 cp --only-show-errors "$CARD.wic.xz" "$out/$CARD_NAME.wic.xz"
   s3 cp --only-show-errors "$CARD.wic.bmap" "$out/$CARD_NAME.wic.bmap"
   s3 cp --only-show-errors "$TMP/build-info.json" "$out/$INFO_NAME"
   cp "$TMP/build-info.json" "$INFO"
   # Versioned bucket: a delete marker; the old version expires with the
   # other noncurrent versions (infra/storage)
-  for f in "$NOWIFI_NAME.wic.bz2" "$NOWIFI_NAME.wic.bmap"; do
+  for f in "$NOWIFI_NAME.wic.xz" "$NOWIFI_NAME.wic.bmap"; do
     s3 rm --only-show-errors "$out/$f"
   done
-  echo "Uploaded $out/$CARD_NAME.wic.bz2 (sha256 $wic_sha) and .wic.bmap, added them to $INFO_NAME, deleted $NOWIFI_NAME.*"
+  echo "Uploaded $out/$CARD_NAME.wic.xz (sha256 $wic_sha) and .wic.bmap, added them to $INFO_NAME, deleted $NOWIFI_NAME.*"
 }
 
 # --- github-secrets -------------------------------------------------------------

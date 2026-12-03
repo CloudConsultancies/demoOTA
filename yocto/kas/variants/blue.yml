@@ -1,0 +1,13 @@
+# Variant blue (#23): a working update of green, which differs only in
+# colour (and its version suffix). Overlay on demo-ota.yml:
+#   kas build yocto/kas/demo-ota.yml:yocto/kas/variants/blue.yml
+# (make image VARIANT=blue)
+
+header:
+  version: 18
+
+local_conf_header:
+  demo-ota-variant: |
+    DEMO_OTA_COLOUR = "blue"
+    # An update only: the bundle, no SD card image
+    DEMO_OTA_SDCARD = "0"

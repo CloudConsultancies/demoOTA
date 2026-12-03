@@ -13,6 +13,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../..:"
 SRC_URI = "file://app;subdir=go/src/github.com/CloudConsultancies/demoOTA \
            file://demo-ota-app.service \
+           file://red-app-fails.conf \
           "
 S = "${WORKDIR}/go"
 
@@ -24,7 +25,7 @@ inherit go-mod systemd
 SYSTEMD_SERVICE:${PN} = "demo-ota-app.service"
 
 # The values of this image, read by the app (and only from here, never from
-# the data partition). Set in the distro config (DEMO_OTA_COLOUR,
+# the data partition). Set in the distro config and the variant (DEMO_OTA_COLOUR,
 # DEMO_OTA_COMMIT, DEMO_OTA_VERSION via DISTRO_VERSION); bitbake reruns
 # do_install when one of them changes, the compiled binary is reused.
 do_install:append() {
@@ -42,6 +43,15 @@ do_install:append() {
         "COMMIT=${DEMO_OTA_COMMIT}" \
         >${D}${sysconfdir}/demo-ota/image
     chmod 0644 ${D}${sysconfdir}/demo-ota/image
+
+    # The red image in failure mode "app" (#23): a drop-in makes the service
+    # fail at every start
+    if [ "${DEMO_OTA_BREAK}" = "app" ]; then
+        install -d ${D}${systemd_system_unitdir}/demo-ota-app.service.d
+        install -m 0644 ${WORKDIR}/red-app-fails.conf ${D}${systemd_system_unitdir}/demo-ota-app.service.d/
+    fi
 }
 
-FILES:${PN} += "${sysconfdir}/demo-ota"
+# The drop-in directory exists in the red image (failure mode app) only;
+# FILES must name it, or packaging fails (installed-vs-shipped)
+FILES:${PN} += "${sysconfdir}/demo-ota ${systemd_system_unitdir}/demo-ota-app.service.d"

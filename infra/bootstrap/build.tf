@@ -12,13 +12,14 @@
 # - terminate (and read the console of) its own kind's instances;
 # - read the build's outputs and log under its prefix in the artifacts
 #   bucket;
-# - main only: upload the bundle signed with the release key and the
-#   updated build-info file to builds/<stamp>/ (#21, names #41). The
-#   throwaway-signed bundle (unsigned/...-bundle-UNSIGNED_*) doesn't match
-#   the pattern: it can't be published. The signing job itself
+# - main only: upload the bundles signed with the release key, one per
+#   image variant, and the updated build-info files to
+#   builds/<stamp>/<colour>/ (#21, names #41, variants #23). The
+#   throwaway-signed bundles (unsigned/...-bundle-UNSIGNED_*) don't match
+#   the pattern: they can't be published. The signing job itself
 #   runs in the "release" environment, whose subject no role trusts;
-# - both kinds: upload the SD card image with the fleet's Wi-Fi and its
-#   block map, update the build-info file, and delete the builder's card
+# - both kinds: upload green's SD card image with the fleet's Wi-Fi and its
+#   block map, update its build-info file, and delete the builder's card
 #   without Wi-Fi (no-wifi/...-sdcard-NO-WIFI_*) under its own prefix (#45,
 #   scripts/sdcard-wifi.sh). The card without Wi-Fi doesn't match the
 #   upload pattern: it can't be published under the final name.
@@ -29,6 +30,10 @@
 # which neither role trusts.
 # ---------------------------------------------------------------------------
 locals {
+  # The image variants (yocto/kas/variants/, #23); only green has an SD
+  # card image
+  image_variants = ["green", "blue", "red"]
+
   build_kinds = {
     main = {
       role_name = "${var.name_prefix}-build"
@@ -36,15 +41,17 @@ locals {
       sub       = "${local.sub_prefix}:ref:refs/heads/main"
       prefix    = "builds"
       host_role = "${var.name_prefix}-build-host"
-      # The signed bundle (scripts/bundle.sh upload), the SD card image
-      # with Wi-Fi (scripts/sdcard-wifi.sh upload) and the build-info file
-      # (names: scripts/build-stamp.sh)
-      publish = [
-        "builds/*/demo-ota-rpi4-bundle_*.raucb",
-        "builds/*/demo-ota-rpi4-sdcard_*.wic.bz2",
-        "builds/*/demo-ota-rpi4-sdcard_*.wic.bmap",
-        "builds/*/demo-ota-rpi4-build-info_*.json",
-      ]
+      # The signed bundles (scripts/bundle.sh upload), green's SD card
+      # image with Wi-Fi (scripts/sdcard-wifi.sh upload) and the build-info
+      # files (names: scripts/build-stamp.sh)
+      publish = concat(
+        [for v in local.image_variants : "builds/*/${v}/demo-ota-rpi4-${v}-bundle_*.raucb"],
+        [for v in local.image_variants : "builds/*/${v}/demo-ota-rpi4-${v}-build-info_*.json"],
+        [
+          "builds/*/green/demo-ota-rpi4-green-sdcard_*.wic.xz",
+          "builds/*/green/demo-ota-rpi4-green-sdcard_*.wic.bmap",
+        ],
+      )
     }
     branch = {
       role_name = "${var.name_prefix}-build-branch"
@@ -52,12 +59,12 @@ locals {
       sub       = "${local.sub_prefix}:ref:refs/heads/issue/*"
       prefix    = "branches"
       host_role = "${var.name_prefix}-build-host-branch"
-      # The SD card image with Wi-Fi and the build-info file; no bundle is
-      # signed for branch builds
+      # Green's SD card image with Wi-Fi and its build-info file; no
+      # bundle is signed for branch builds
       publish = [
-        "branches/*/demo-ota-rpi4-sdcard_*.wic.bz2",
-        "branches/*/demo-ota-rpi4-sdcard_*.wic.bmap",
-        "branches/*/demo-ota-rpi4-build-info_*.json",
+        "branches/*/green/demo-ota-rpi4-green-sdcard_*.wic.xz",
+        "branches/*/green/demo-ota-rpi4-green-sdcard_*.wic.bmap",
+        "branches/*/green/demo-ota-rpi4-green-build-info_*.json",
       ]
     }
   }
@@ -274,7 +281,7 @@ data "aws_iam_policy_document" "build" {
   statement {
     sid       = "DeleteCardWithoutWifi"
     actions   = ["s3:DeleteObject"]
-    resources = ["${local.artifacts_bucket_arn}/${each.value.prefix}/*/no-wifi/demo-ota-rpi4-sdcard-NO-WIFI_*"]
+    resources = ["${local.artifacts_bucket_arn}/${each.value.prefix}/*/green/no-wifi/demo-ota-rpi4-green-sdcard-NO-WIFI_*"]
   }
 }
 

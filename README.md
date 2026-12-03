@@ -137,6 +137,8 @@ The design supports 1..N Raspberry Pi 4 targets, starting with the one on the de
 | **blue** | a regular, working update |
 | **red** | deliberately broken: fails to boot or never passes the health check |
 
+How they are built and how red is broken: [yocto/README.md, Image variants](yocto/README.md#image-variants).
+
 | Scenario | Steps | Expected result |
 |---|---|---|
 | Regular update | roll out blue to a device running green | device installs into the other slot, reboots, the app shows **blue** |

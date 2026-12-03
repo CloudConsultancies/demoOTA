@@ -1,31 +1,36 @@
 #!/usr/bin/env bash
-# The RAUC bundle of a build, from the builder's throwaway signature to the
-# bundle signed with the release key (see docs/signing.md, "How CI signs").
-# Run by the Build workflow through make; each command runs in its own job:
+# The RAUC bundles of a build, one per image variant (green, blue, red;
+# #23), from the builder's throwaway signature to the bundles signed with
+# the release key (see docs/signing.md, "How CI signs").
+# Run by the Build workflow through make; each command runs in its own job
+# and handles every variant in VARIANTS:
 #
-#   bundle.sh fetch main|branch   download the throwaway-signed bundle and
-#                                 build-info file of BUILD_COMMIT (build role)
-#   bundle.sh check-unsigned      the bundle matches the build, and the CA
+#   bundle.sh fetch main|branch   download the throwaway-signed bundles and
+#                                 build-info files of BUILD_COMMIT (build role)
+#   bundle.sh check-unsigned      each bundle matches its build, and the CA
 #                                 keyring refuses it (no secrets, no AWS)
 #   bundle.sh sign                re-sign with the release key and check it
 #                                 against the CA keyring ("release" environment,
 #                                 no AWS)
-#   bundle.sh verify-signed       the signed bundle chains to the CA and matches
-#                                 the build (no secrets, no AWS)
-#   bundle.sh upload              verify-signed, then upload the signed bundle to
-#                                 builds/<stamp>/ and add it to the build-info
-#                                 file (role demo-ota-build, main builds only)
+#   bundle.sh verify-signed       the signed bundles chain to the CA and match
+#                                 their builds (no secrets, no AWS)
+#   bundle.sh upload              verify-signed, then upload each signed bundle
+#                                 to builds/<stamp>/<colour>/ and add it to that
+#                                 variant's build-info file (role
+#                                 demo-ota-build, main builds only)
 #
 # Files, under BUNDLE_DIR (default build/bundle), with the names they have
-# in S3 (scripts/build-stamp.sh, #41):
-#   unsigned/demo-ota-rpi4-bundle-UNSIGNED_<stamp>.raucb  throwaway-signed (builder)
-#   signed/demo-ota-rpi4-bundle_<stamp>.raucb             signed with the release key
-#   demo-ota-rpi4-build-info_<stamp>.json                 build-info file (builder)
+# in S3 under <builds|branches>/<stamp>/ (scripts/build-stamp.sh, #41):
+#   <colour>/unsigned/demo-ota-rpi4-<colour>-bundle-UNSIGNED_<stamp>.raucb  throwaway-signed (builder)
+#   <colour>/signed/demo-ota-rpi4-<colour>-bundle_<stamp>.raucb             signed with the release key
+#                                                         (in S3: <colour>/ without signed/)
+#   <colour>/demo-ota-rpi4-<colour>-build-info_<stamp>.json                 build-info file (builder)
 #
 # Environment:
 #   BUILD_COMMIT          full SHA of the build (default: HEAD)
 #   BUILD_KIND            main|branch, for the names (default: main; fetch
 #                         takes it as its argument)
+#   VARIANTS              the image variants of the build (default: green blue red)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (fetch, upload)
 #   AWS_REGION            default eu-north-1
 #   RAUC_SIGNING_KEY / RAUC_SIGNING_CERT   PEM contents (sign; CI: secrets of
@@ -51,7 +56,6 @@ commit() {
   echo "$c"
 }
 
-# The names of the build's files, from the commit and the build kind
 KIND=${BUILD_KIND:-main}
 [[ ${1:-} == fetch ]] && KIND=${2:-}
 case $KIND in
@@ -61,12 +65,26 @@ case $KIND in
 esac
 COMMIT=$(commit)
 STAMP=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND")
-UNSIGNED_NAME=unsigned/$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND" bundle-UNSIGNED).raucb
-SIGNED_NAME=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND" bundle).raucb
-INFO_NAME=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND" build-info).json
-UNSIGNED="$DIR/$UNSIGNED_NAME"
-SIGNED="$DIR/signed/$SIGNED_NAME"
-INFO="$DIR/$INFO_NAME"
+read -ra VARIANT_LIST <<<"${VARIANTS:-green blue red}"
+for c in "${VARIANT_LIST[@]}"; do
+  [[ $c =~ ^(green|blue|red)$ ]] || die "unknown variant '$c' in VARIANTS (green, blue, red)"
+done
+((${#VARIANT_LIST[@]} > 0)) || die "VARIANTS names no variant"
+
+# The names of one variant's files, from the commit, the build kind and
+# the colour. The *_NAME values are relative to the variant's folder.
+names() { # names <colour>
+  local stamp=("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND")
+  COLOUR=$1
+  OUT_PREFIX=$PREFIX/$STAMP/$COLOUR
+  UNSIGNED_NAME=unsigned/$("${stamp[@]}" "$COLOUR-bundle-UNSIGNED").raucb
+  SIGNED_NAME=$("${stamp[@]}" "$COLOUR-bundle").raucb
+  INFO_NAME=$("${stamp[@]}" "$COLOUR-build-info").json
+  UNSIGNED="$DIR/$COLOUR/$UNSIGNED_NAME"
+  SIGNED="$DIR/$COLOUR/signed/$SIGNED_NAME"
+  INFO="$DIR/$COLOUR/$INFO_NAME"
+  echo "--- $COLOUR"
+}
 
 # Temporary files, removed on exit. In CI the signing key exists only here.
 TMP="$(mktemp -d)"
@@ -103,10 +121,12 @@ manifest() { # manifest <bundle>
     | jq -c '{compatible, version}'
 }
 
-# The bundle carries the devices' compatible string and the build's version
+# The bundle carries the devices' compatible string and its variant's
+# version, and the build-info file is the one of this variant
 check_manifest() { # check_manifest <bundle>
   local want got
   [[ -f $INFO ]] || die "no $INFO: run fetch first"
+  [[ $(jq -r .colour "$INFO") == "$COLOUR" ]] || die "$INFO is not the build-info file of variant $COLOUR"
   want=$(jq -c --arg c "$COMPATIBLE" '{compatible: $c, version}' "$INFO")
   got=$(manifest "$1")
   [[ $got == "$want" ]] || die "bundle manifest $got does not match the build $want"
@@ -119,19 +139,18 @@ signer() { # signer <bundle>: subject of the signing certificate
 }
 
 fetch() {
-  local bucket region=${AWS_REGION:-eu-north-1} out
+  local bucket region=${AWS_REGION:-eu-north-1} out want got
   bucket=${AWS_ARTIFACTS_BUCKET:?Set AWS_ARTIFACTS_BUCKET (the artifacts bucket)}
-  out="s3://$bucket/$PREFIX/$STAMP"
-  mkdir -p "$DIR/unsigned"
+  out="s3://$bucket/$OUT_PREFIX"
+  mkdir -p "$DIR/$COLOUR/unsigned"
   aws s3 cp --region "$region" --only-show-errors "$out/$UNSIGNED_NAME" "$UNSIGNED"
   aws s3 cp --region "$region" --only-show-errors "$out/$INFO_NAME" "$INFO"
   [[ $(jq -r .commit "$INFO") == "$COMMIT" ]] || die "$INFO_NAME is not the one of $COMMIT"
   # The download is the file the builder hashed
-  local want got
   want=$(jq -r --arg f "$UNSIGNED_NAME" '.files[$f].sha256 // empty' "$INFO")
   got=$(sha256sum "$UNSIGNED" | cut -d' ' -f1)
   [[ -n $want && $got == "$want" ]] || die "SHA-256 of $UNSIGNED ($got) is not the one in $INFO_NAME (${want:-none})"
-  echo "Fetched $PREFIX/$STAMP/$UNSIGNED_NAME (sha256 $got, version $(jq -r .version "$INFO"))"
+  echo "Fetched $OUT_PREFIX/$UNSIGNED_NAME (sha256 $got, version $(jq -r .version "$INFO"))"
 }
 
 check_unsigned() {
@@ -149,29 +168,33 @@ check_unsigned() {
   echo "ok  the CA keyring refuses the throwaway signature: $reason"
 }
 
-sign() {
-  need_rauc
-  [[ -f $UNSIGNED ]] || die "no bundle at $UNSIGNED: run fetch first"
-  local key="$TMP/signing.key.pem" cert="$TMP/signing.cert.pem"
+# The release key and certificate into $TMP, once for all variants
+KEY="$TMP/signing.key.pem"
+CERT="$TMP/signing.cert.pem"
+signing_key() {
   if [[ -n "${RAUC_SIGNING_KEY:-}" ]]; then
     [[ -n "${RAUC_SIGNING_CERT:-}" ]] || die "RAUC_SIGNING_CERT is empty"
-    (umask 077; printf '%s\n' "$RAUC_SIGNING_KEY" > "$key")
-    printf '%s\n' "$RAUC_SIGNING_CERT" > "$cert"
+    (umask 077; printf '%s\n' "$RAUC_SIGNING_KEY" > "$KEY")
+    printf '%s\n' "$RAUC_SIGNING_CERT" > "$CERT"
   elif [[ -f "$PKI_DIR/signing.key.pem" ]]; then
-    (umask 077; cp "$PKI_DIR/signing.key.pem" "$key")
-    cp "$PKI_DIR/signing.cert.pem" "$cert"
+    (umask 077; cp "$PKI_DIR/signing.key.pem" "$KEY")
+    cp "$PKI_DIR/signing.cert.pem" "$CERT"
   else
     die "no signing key: RAUC_SIGNING_KEY is empty (CI outside the release environment?) and $PKI_DIR has none"
   fi
+  openssl x509 -in "$CERT" -noout -subject -issuer -serial -enddate
+}
 
-  mkdir -p "$DIR/signed"
+sign() {
+  need_rauc
+  [[ -f $UNSIGNED ]] || die "no bundle at $UNSIGNED: run fetch first"
+  mkdir -p "$DIR/$COLOUR/signed"
   rm -f -- "$SIGNED"
   # --no-verify: the throwaway signature chains to nothing. With
   # --signing-keyring, rauc checks the new signature against the CA before
   # writing the bundle.
   rauc --conf="$(rauc_conf "$KEYRING")" resign --no-verify \
-    --cert="$cert" --key="$key" --signing-keyring="$KEYRING" "$UNSIGNED" "$SIGNED"
-  openssl x509 -in "$cert" -noout -subject -issuer -serial -enddate
+    --cert="$CERT" --key="$KEY" --signing-keyring="$KEYRING" "$UNSIGNED" "$SIGNED"
   verify_signed
 }
 
@@ -188,7 +211,7 @@ upload() {
   local bucket region=${AWS_REGION:-eu-north-1} sha subject run_url="" out
   [[ $KIND == main ]] || die "only main builds publish a signed bundle"
   bucket=${AWS_ARTIFACTS_BUCKET:?Set AWS_ARTIFACTS_BUCKET (the artifacts bucket)}
-  out="s3://$bucket/builds/$STAMP"
+  out="s3://$bucket/$OUT_PREFIX"
   [[ -f $SIGNED ]] || die "no signed bundle at $SIGNED"
   # The build-info file from S3, not from the artifact of an earlier job
   aws s3 cp --region "$region" --only-show-errors "$out/$INFO_NAME" "$INFO"
@@ -210,11 +233,19 @@ upload() {
   echo "Uploaded $out/$SIGNED_NAME (sha256 $sha) and added it to $INFO_NAME"
 }
 
+each() { # each <command>: run it for every variant
+  local c
+  for c in "${VARIANT_LIST[@]}"; do
+    names "$c"
+    "$1"
+  done
+}
+
 case "${1:-}" in
-  fetch) fetch ;;
-  check-unsigned) check_unsigned ;;
-  sign) sign ;;
-  verify-signed) verify_signed ;;
-  upload) upload ;;
+  fetch) each fetch ;;
+  check-unsigned) each check_unsigned ;;
+  sign) signing_key; each sign ;;
+  verify-signed) each verify_signed ;;
+  upload) each upload ;;
   *) die "usage: $0 fetch main|branch | check-unsigned | sign | verify-signed | upload" ;;
 esac

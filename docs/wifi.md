@@ -49,7 +49,9 @@ before it starts a builder, instead of producing a card without Wi-Fi.
 
 1. The builder (EC2) builds the image and uploads the SD card image
    **without Wi-Fi** as
-   `no-wifi/demo-ota-rpi4-sdcard-NO-WIFI_<stamp>.wic.bz2` and `.wic.bmap`.
+   `green/no-wifi/demo-ota-rpi4-green-sdcard-NO-WIFI_<stamp>.wic.xz` and
+   `.wic.bmap`. Only the green image variant has an SD card image; blue
+   and red are updates only ([yocto/README.md](../yocto/README.md#image-variants)).
    The builder never sees the credentials. It checks that the rootfs has
    no `ssid=` or `psk=` in `/etc` and nothing in `/data`.
 2. The build job on the GitHub runner, for main and branch builds:
@@ -66,15 +68,15 @@ before it starts a builder, instead of producing a card without Wi-Fi.
         `e2fsck` finds the data partition clean;
       - the key is in partition 4 and not in partitions 1 to 3 (boot and
         both rootfs slots);
-      - the key is not in the rootfs of the build's bundle.
+      - the key is not in the rootfs of green's bundle.
 
       It then makes a **new block map** with `bmaptool create` and
-      compresses the card. A last `bmaptool copy` of the result checks
+      compresses the card with `xz`. A last `bmaptool copy` of the result checks
       that the new map matches it and that the file is among the blocks it
       copies.
    3. `make sdcard-upload` uploads
-      `demo-ota-rpi4-sdcard_<stamp>.wic.bz2` and `.wic.bmap`, adds them to
-      the build-info file (hash, the card it was written into, the
+      `green/demo-ota-rpi4-green-sdcard_<stamp>.wic.xz` and `.wic.bmap`,
+      adds them to green's build-info file (hash, the card it was written into, the
       country; no credentials) and deletes the copy without Wi-Fi.
 
 The new block map matters. In the builder's card the data partition is
@@ -111,26 +113,11 @@ slot needs.
 
 ## Flashing
 
-Download the card and its block map of a build (main builds under
-`builds/`, branch builds under `branches/`, which expire after
-`branch_outputs_days`, see [infra/storage](../infra/storage/README.md)):
-
-```sh
-stamp=<stamp>   # e.g. 2026-12-01_1432Z_e36c315
-aws s3 cp --profile demo-k8s \
-  s3://demo-ota-artifacts-<account ID>/builds/$stamp/ . \
-  --recursive --exclude '*' --include "demo-ota-rpi4-sdcard_$stamp.wic.*"
-```
-
-Flash it with `bmaptool` (Ubuntu/Debian: `apt install bmap-tools`) to a
+Flash green's card, `demo-ota-rpi4-green-sdcard_<stamp>.wic.xz`, with
+`bmaptool` on Linux or Raspberry Pi Imager on Windows, as described in
+[yocto/README.md, Flashing green](../yocto/README.md#flashing-green), to a
 microSD card or a USB drive: the same image boots from both
-([docs/boot-media.md](boot-media.md)). `bmaptool` finds the block map next
-to the image and writes only the blocks the map lists. Check the device
-name first (`lsblk`): everything on it is overwritten.
-
-```sh
-sudo bmaptool copy demo-ota-rpi4-sdcard_$stamp.wic.bz2 /dev/sdX
-```
+([docs/boot-media.md](boot-media.md)).
 
 On the first boot the data partition grows to fill the card or drive. The Pi then
 joins the Wi-Fi, and the web app is reachable at `http://<address>/`. Read

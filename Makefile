@@ -218,34 +218,38 @@ signing-key-absent: ## Fail if RAUC_SIGNING_KEY is set (jobs outside the release
 	@echo "RAUC_SIGNING_KEY is empty here, as expected."
 
 # --- Release bundle: throwaway signature -> release key (CI: Build workflow) --
-# Each target runs in its own job; see docs/signing.md "How CI signs".
-# Files under BUNDLE_DIR (default build/bundle), named after BUILD_COMMIT
-# (default HEAD) and BUILD_KIND (default main) as in S3 (make build-stamp).
+# Each target runs in its own job and handles every variant in VARIANTS
+# (one bundle each, #23); see docs/signing.md "How CI signs".
+# Files under BUNDLE_DIR (default build/bundle)/<colour>/, named after
+# BUILD_COMMIT (default HEAD) and BUILD_KIND (default main) as in S3 (make
+# build-stamp).
 RELEASE_BUNDLE_DIR ?= build/bundle
+BUNDLE_ENV = BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) VARIANTS="$(VARIANTS)"
 
 .PHONY: bundle-fetch
-bundle-fetch: ## Download the throwaway-signed bundle of BUILD_COMMIT (build role of BUILD_KIND)
+bundle-fetch: ## Download the throwaway-signed bundles of BUILD_COMMIT (build role of BUILD_KIND)
 	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
-	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh fetch $(BUILD_KIND)
+	$(BUNDLE_ENV) scripts/bundle.sh fetch $(BUILD_KIND)
 
 .PHONY: bundle-check-unsigned
-bundle-check-unsigned: ## Check the bundle matches the build and the CA keyring refuses its throwaway signature
-	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) BUILD_KIND=$(BUILD_KIND) scripts/bundle.sh check-unsigned
+bundle-check-unsigned: ## Check each bundle matches its build and the CA keyring refuses its throwaway signature
+	$(BUNDLE_ENV) BUILD_KIND=$(BUILD_KIND) scripts/bundle.sh check-unsigned
 
 .PHONY: bundle-sign
-bundle-sign: ## Re-sign the bundle with the release key (RAUC_SIGNING_KEY/CERT) and check it against the CA
-	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh sign
+bundle-sign: ## Re-sign the bundles with the release key (RAUC_SIGNING_KEY/CERT) and check them against the CA
+	$(BUNDLE_ENV) scripts/bundle.sh sign
 
 .PHONY: bundle-verify-signed
-bundle-verify-signed: ## Check the signed bundle chains to the CA keyring and matches the build
-	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh verify-signed
+bundle-verify-signed: ## Check the signed bundles chain to the CA keyring and match their builds
+	$(BUNDLE_ENV) scripts/bundle.sh verify-signed
 
 .PHONY: bundle-upload
-bundle-upload: ## Upload the signed bundle to builds/<stamp>/ and add it to the build-info file (role demo-ota-build)
-	BUNDLE_DIR=$(RELEASE_BUNDLE_DIR) scripts/bundle.sh upload
+bundle-upload: ## Upload the signed bundles to builds/<stamp>/<colour>/ and add them to the build-info files (role demo-ota-build)
+	$(BUNDLE_ENV) scripts/bundle.sh upload
 
 # --- SD card image with the fleet's Wi-Fi (CI: Build workflow, build job) ----
-# The builder uploads the card without Wi-Fi (no-wifi/); the build job writes
+# Green only (#23). The builder uploads its card without Wi-Fi
+# (green/no-wifi/); the build job writes
 # the fleet's Wi-Fi (secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY)
 # into its data partition and publishes it. See docs/wifi.md.
 SDCARD_DIR ?= build/sdcard
@@ -256,7 +260,7 @@ wifi-check: ## Fail unless the Wi-Fi secrets WIFI_SSID and WIFI_PASSWORD are set
 	scripts/sdcard-wifi.sh check
 
 .PHONY: sdcard-fetch
-sdcard-fetch: ## Download the SD card image without Wi-Fi of BUILD_COMMIT (build role of BUILD_KIND)
+sdcard-fetch: ## Download green's SD card image without Wi-Fi of BUILD_COMMIT (build role of BUILD_KIND)
 	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
 	$(SDCARD_ENV) scripts/sdcard-wifi.sh fetch $(BUILD_KIND)
 
@@ -280,6 +284,14 @@ wifi-github-secrets: ## Store the fleet's Wi-Fi from WIFI_FILE (default ~/demo-o
 # download and sstate directories (the caches synced from S3). Upstream
 # versions: yocto/kas/demo-ota.yml + demo-ota.lock.yml. See yocto/README.md.
 KAS_FILE      := yocto/kas/demo-ota.yml
+# Image variants (#23): kas overlays on KAS_FILE, yocto/kas/variants/<colour>.yml.
+# VARIANT: the one make image builds. VARIANTS: those make build-remote
+# builds, in one builder run. RED_MODE: how red is broken (app|boot).
+VARIANT_DIR   := yocto/kas/variants
+ALL_VARIANTS  := green blue red
+VARIANT       ?= green
+VARIANTS      ?= $(ALL_VARIANTS)
+RED_MODE      ?= app
 KAS_VERSION   := 5.5
 KAS_IMAGE     := ghcr.io/siemens/kas/kas:$(KAS_VERSION)
 # Local kas runs (image-check, kas-lock): kas container, git-ignored dirs.
@@ -288,23 +300,37 @@ KAS_IMAGE     := ghcr.io/siemens/kas/kas:$(KAS_VERSION)
 KAS_LOCAL_DIR := build/kas
 KAS_CONTAINER  = docker run --rm --user root -v $(CURDIR):/repo -w /repo \
   -e USER_ID=$$(id -u) -e GROUP_ID=$$(id -g) -e KAS_CLONE_DEPTH=1 \
+  -e DEMO_OTA_RED_MODE \
   -e KAS_WORK_DIR=/repo/$(KAS_LOCAL_DIR) \
   -e DL_DIR=/repo/$(KAS_LOCAL_DIR)/downloads \
   -e SSTATE_DIR=/repo/$(KAS_LOCAL_DIR)/sstate-cache \
   $(KAS_IMAGE)
 
+# Fails unless $(1) is a known variant and RED_MODE is app or boot
+check-variant = case " $(ALL_VARIANTS) " in *" $(1) "*) ;; \
+	  *) echo "Unknown variant '$(1)': one of $(ALL_VARIANTS)."; exit 1 ;; esac; \
+	case "$(RED_MODE)" in app|boot) ;; *) echo "RED_MODE must be app or boot, not '$(RED_MODE)'."; exit 1 ;; esac
+
 .PHONY: image
-image: ## Build the image with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE_DIR set)
+image: ## Build VARIANT (green, blue, red; RED_MODE app|boot) with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE_DIR set)
 	@for v in KAS_WORK_DIR DL_DIR SSTATE_DIR; do \
 	  [ -n "$${!v}" ] || { echo "Set $$v: the image is built on the builder (make build-remote), not here."; exit 1; }; \
 	done
-	kas build $(KAS_FILE)
+	@$(call check-variant,$(VARIANT))
+	DEMO_OTA_RED_MODE=$(RED_MODE) kas build $(KAS_FILE):$(VARIANT_DIR)/$(VARIANT).yml
 
-# Parses every recipe and checks the configuration; builds nothing
+# Parses every recipe and checks the configuration of each variant, red in
+# both modes (image-check.py gets the expected values); builds nothing
+IMAGE_CHECKS := green:app blue:app red:app red:boot
 .PHONY: image-check
-image-check: ## Parse-only check of the Yocto configuration (kas container, no build)
+image-check: ## Parse-only check of the Yocto configuration of every variant (kas container, no build)
 	mkdir -p $(KAS_LOCAL_DIR)
-	$(KAS_CONTAINER) shell $(KAS_FILE) -c 'bitbake -g demo-ota-image demo-ota-bundle >/dev/null && python3 /repo/scripts/image-check.py'
+	@set -e; for check in $(IMAGE_CHECKS); do \
+	  variant=$${check%%:*}; mode=$${check#*:}; \
+	  echo "=== image-check: $$variant (RED_MODE=$$mode) ==="; \
+	  DEMO_OTA_RED_MODE=$$mode $(KAS_CONTAINER) shell $(KAS_FILE):$(VARIANT_DIR)/$$variant.yml \
+	    -c "bitbake -g demo-ota-image demo-ota-bundle >/dev/null && EXPECT_COLOUR=$$variant EXPECT_RED_MODE=$$mode python3 /repo/scripts/image-check.py"; \
+	done
 
 # The boot-disk scripts of the image (demo-ota-disk), on a fake sysfs and a
 # disk image file: no root, no device (sfdisk, parted, jq)
@@ -355,9 +381,10 @@ build-stamp: ## Print the build stamp of BUILD_COMMIT (default HEAD) and BUILD_K
 # commit (BUILD_COMMIT, default HEAD) must be pushed: the builder fetches
 # it from GitHub. CI then always runs build-host-down.
 .PHONY: build-remote
-build-remote: ## Build the image on an on-demand builder of BUILD_KIND (main|branch), stream the log, return its exit code
+build-remote: ## Build VARIANTS (default green blue red; RED_MODE app|boot) on an on-demand builder of BUILD_KIND (main|branch), stream the log
 	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
-	scripts/build-remote.sh $(BUILD_KIND)
+	@$(foreach v,$(VARIANTS),$(call check-variant,$(v));) true
+	BUILD_VARIANTS="$(VARIANTS)" RED_MODE=$(RED_MODE) scripts/build-remote.sh $(BUILD_KIND)
 
 # Teardown: CI runs it at the end of every build with its kind's role.
 # Without BUILD_KIND it stops both kinds (a human, AWS_PROFILE=demo-k8s).

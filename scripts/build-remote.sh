@@ -9,6 +9,9 @@
 # Environment:
 #   BUILD_COMMIT          full SHA to build; must be on GitHub (default: HEAD)
 #   BUILD_BRANCH          branch name for the build-info file (default: current)
+#   BUILD_VARIANTS        image variants to build, in this order (#23; default
+#                         "green blue red", make build-remote: VARIANTS)
+#   RED_MODE              how the red image is broken: app or boot (default app)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (repository variable)
 #   AWS_REGION            default eu-north-1
 #   GITHUB_STEP_SUMMARY   if set (in Actions), the job summary is written there
@@ -35,6 +38,12 @@ branch=${BUILD_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}
 run_url=""
 [[ -n ${GITHUB_RUN_ID:-} ]] && run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "BUILD_COMMIT must be a full commit SHA, not '$commit'." >&2; exit 2; }
+read -ra variant_list <<<"${BUILD_VARIANTS:-green blue red}"
+variants="${variant_list[*]}" # one space between names
+red_mode=${RED_MODE:-app}
+[[ $variants =~ ^(green|blue|red)( (green|blue|red))*$ ]] \
+  || { echo "BUILD_VARIANTS must name green, blue or red, not '$variants'." >&2; exit 2; }
+[[ $red_mode =~ ^(app|boot)$ ]] || { echo "RED_MODE must be app or boot, not '$red_mode'." >&2; exit 2; }
 stamp=$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind")
 
 # Allowed by the build roles (bootstrap: build_instance_types), cheapest
@@ -49,19 +58,22 @@ summary() { [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && cat >>"$GITHUB_STEP_SUMMARY" ||
 
 # --- Launch -----------------------------------------------------------------
 # The build roles require Project and BuildKind in the request; the
-# launcher reads BuildCommit, build-host.sh BuildStamp, BuildBranch and BuildRun
+# launcher reads BuildCommit, build-host.sh BuildStamp, BuildBranch, BuildRun,
+# BuildVariants and BuildRedMode
 tag_spec=$(jq -nc --arg kind "$kind" --arg name "$template" --arg commit "$commit" \
   --arg stamp "$stamp" --arg branch "$branch" --arg run "$run_url" \
+  --arg variants "$variants" --arg red_mode "$red_mode" \
   '[{ResourceType: "instance", Tags: ([
       {Key: "Project", Value: "demoOTA"}, {Key: "BuildKind", Value: $kind},
       {Key: "Name", Value: $name}, {Key: "BuildCommit", Value: $commit},
       {Key: "BuildStamp", Value: $stamp},
-      {Key: "BuildBranch", Value: $branch}, {Key: "BuildRun", Value: $run}
+      {Key: "BuildBranch", Value: $branch}, {Key: "BuildRun", Value: $run},
+      {Key: "BuildVariants", Value: $variants}, {Key: "BuildRedMode", Value: $red_mode}
     ] | map(select(.Value != "")))}]')
 
 instance=""
 for type in "${instance_types[@]}"; do
-  echo "Starting a $kind builder ($type, on-demand) for $commit ..."
+  echo "Starting a $kind builder ($type, on-demand) for $commit, variants $variants (red: $red_mode) ..."
   if out=$(ec2 run-instances --launch-template "LaunchTemplateName=$template" \
       --instance-type "$type" --tag-specifications "$tag_spec" \
       --query 'Instances[0].InstanceId' --output text 2>&1); then
@@ -138,11 +150,11 @@ EOF
 fi
 
 rc=$(jq -r .exit_code "$status")
-version=$(jq -r .version "$status")
+versions=$(jq -r '.versions // {} | to_entries | map("\(.key) \(.value)") | join(", ")' "$status")
 failed=$(jq -r '.failed_step // empty' "$status")
 times=$(jq -r '.seconds | to_entries | map("\(.key) \(.value / 60 | floor) min \(.value % 60) s") | join(", ")' "$status")
 echo
-echo "Build $([[ $rc == 0 ]] && echo succeeded || echo "failed in step '$failed'") after $((elapsed / 60)) min: version $version"
+echo "Build $([[ $rc == 0 ]] && echo succeeded || echo "failed in step '$failed'") after $((elapsed / 60)) min: $versions"
 echo "Step times: $times"
 echo "Outputs: $outputs   Log: s3://$bucket/$run_key/build.log"
 
@@ -152,7 +164,8 @@ summary <<EOF
 | | |
 |---|---|
 | Build kind | \`$kind\` |
-| Version | \`$version\` |
+| Versions | $versions |
+| Red failure mode | \`$red_mode\` |
 | Commit | \`$commit\` (\`$branch\`) |
 | Outputs | \`$outputs\` |
 | Log | \`s3://$bucket/$run_key/build.log\` |
