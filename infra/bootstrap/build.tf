@@ -16,7 +16,12 @@
 #   updated build-info file to builds/<stamp>/ (#21, names #41). The
 #   throwaway-signed bundle (unsigned/...-bundle-UNSIGNED_*) doesn't match
 #   the pattern: it can't be published. The signing job itself
-#   runs in the "release" environment, whose subject no role trusts.
+#   runs in the "release" environment, whose subject no role trusts;
+# - both kinds: upload the SD card image with the fleet's Wi-Fi and its
+#   block map, update the build-info file, and delete the builder's card
+#   without Wi-Fi (no-wifi/...-sdcard-NO-WIFI_*) under its own prefix (#45,
+#   scripts/sdcard-wifi.sh). The card without Wi-Fi doesn't match the
+#   upload pattern: it can't be published under the final name.
 # The role itself never touches the cache: only the host does, through
 # its instance profile (infra/build), so the read-only cache of branch
 # builds is enforced on the host's credentials.
@@ -31,9 +36,15 @@ locals {
       sub       = "${local.sub_prefix}:ref:refs/heads/main"
       prefix    = "builds"
       host_role = "${var.name_prefix}-build-host"
-      # The signed bundle and the build-info file (scripts/bundle.sh upload;
-      # names: scripts/build-stamp.sh)
-      publish = ["builds/*/demo-ota-rpi4-bundle_*.raucb", "builds/*/demo-ota-rpi4-build-info_*.json"]
+      # The signed bundle (scripts/bundle.sh upload), the SD card image
+      # with Wi-Fi (scripts/sdcard-wifi.sh upload) and the build-info file
+      # (names: scripts/build-stamp.sh)
+      publish = [
+        "builds/*/demo-ota-rpi4-bundle_*.raucb",
+        "builds/*/demo-ota-rpi4-sdcard_*.wic.bz2",
+        "builds/*/demo-ota-rpi4-sdcard_*.wic.bmap",
+        "builds/*/demo-ota-rpi4-build-info_*.json",
+      ]
     }
     branch = {
       role_name = "${var.name_prefix}-build-branch"
@@ -41,7 +52,13 @@ locals {
       sub       = "${local.sub_prefix}:ref:refs/heads/issue/*"
       prefix    = "branches"
       host_role = "${var.name_prefix}-build-host-branch"
-      publish   = []
+      # The SD card image with Wi-Fi and the build-info file; no bundle is
+      # signed for branch builds
+      publish = [
+        "branches/*/demo-ota-rpi4-sdcard_*.wic.bz2",
+        "branches/*/demo-ota-rpi4-sdcard_*.wic.bmap",
+        "branches/*/demo-ota-rpi4-build-info_*.json",
+      ]
     }
   }
 
@@ -242,16 +259,22 @@ data "aws_iam_policy_document" "build" {
     resources = ["${local.artifacts_bucket_arn}/${each.value.prefix}/*"]
   }
 
-  # Main builds: the signed bundle and build-info file, nothing else. The
+  # The published outputs (local.build_kinds: publish), nothing else. The
   # bucket is versioned, so the builder's build-info file stays as an
   # older version.
-  dynamic "statement" {
-    for_each = length(each.value.publish) > 0 ? [1] : []
-    content {
-      sid       = "PublishSignedBundle"
-      actions   = ["s3:PutObject", "s3:AbortMultipartUpload"]
-      resources = [for p in each.value.publish : "${local.artifacts_bucket_arn}/${p}"]
-    }
+  statement {
+    sid       = "PublishOutputs"
+    actions   = ["s3:PutObject", "s3:AbortMultipartUpload"]
+    resources = [for p in each.value.publish : "${local.artifacts_bucket_arn}/${p}"]
+  }
+
+  # The builder's card without Wi-Fi, once the card with Wi-Fi is up. A
+  # delete marker only (versioned bucket): the old version expires with
+  # the other noncurrent versions (infra/storage).
+  statement {
+    sid       = "DeleteCardWithoutWifi"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${local.artifacts_bucket_arn}/${each.value.prefix}/*/no-wifi/demo-ota-rpi4-sdcard-NO-WIFI_*"]
   }
 }
 

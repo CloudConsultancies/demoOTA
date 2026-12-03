@@ -1,0 +1,21 @@
+# The fleet's Wi-Fi (demo-ota-wifi recipe, docs/wifi.md). The config, with
+# the network's name and its derived key, is not in the image: CI writes it
+# into the data partition of the SD card image. No config, no Wi-Fi: the
+# unit is skipped, Ethernet still works. systemd-networkd then gets an
+# address on wlan0 by DHCP (25-wlan0.network).
+[Unit]
+Description=Fleet Wi-Fi (wpa_supplicant on wlan0, config in /data/network)
+ConditionPathExists=/data/network/wpa_supplicant-wlan0.conf
+RequiresMountsFor=/data
+BindsTo=sys-subsystem-net-devices-wlan0.device
+After=sys-subsystem-net-devices-wlan0.device
+Before=network.target
+Wants=network.target
+
+[Service]
+ExecStart=/usr/sbin/wpa_supplicant -D nl80211 -i wlan0 -c /data/network/wpa_supplicant-wlan0.conf
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

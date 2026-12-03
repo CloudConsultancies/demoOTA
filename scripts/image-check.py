@@ -11,12 +11,18 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   version = image version, verity format, rootfs slot from demo-ota-image
 - the web app demo-ota-app: in the image, its source is app/ of this
   repository, GO_IMPORT is app/go.mod's module path, a known colour
+- the fleet Wi-Fi demo-ota-wifi: in the image with wpa_supplicant, the
+  regulatory database and the Pi 4's firmware; its service reads the
+  config from /data/network/ and its .network brings up wlan0 by DHCP
+- that the layer holds no Wi-Fi credentials (no ssid= or psk= line): CI
+  writes them into the SD card image only
 - that the reference layer's update-bundle (and its development-1 key) is
   masked
 - that the layer holds no certificate or key except the CA certificate
   (the image is device-neutral)
 """
 import os
+import re
 import shutil
 import sys
 
@@ -57,6 +63,25 @@ def local_file(d, name):
 
 def in_layer(path):
     return path.startswith(os.path.realpath(LAYER) + os.sep)
+
+
+WIFI_CONF = "/data/network/wpa_supplicant-wlan0.conf"
+
+
+def check_no_wifi_credentials():
+    found = []
+    for root, _, files in os.walk(LAYER):
+        for f in files:
+            path = os.path.join(root, f)
+            try:
+                with open(path, errors="ignore") as fh:
+                    text = fh.read()
+            except OSError:
+                continue
+            if re.search(r"^\s*(ssid|psk)=", text, re.MULTILINE):
+                found.append(os.path.relpath(path, LAYER))
+    check(not found, "meta-demo-ota holds no Wi-Fi credentials (no ssid= or psk= line) "
+          f"(found in: {', '.join(sorted(found)) or 'none'})")
 
 
 def check_no_device_material():
@@ -130,6 +155,25 @@ with bb.tinfoil.Tinfoil() as tinfoil:
     check(app.getVar("DEMO_OTA_COLOUR") in ("green", "blue", "red"),
           f"demo-ota-app: colour is green, blue or red ({app.getVar('DEMO_OTA_COLOUR')})")
 
+    check("wifi" in features, "distro feature wifi is set")
+    for pkg in ("demo-ota-wifi", "linux-firmware-rpidistro-bcm43455"):
+        check(pkg in install, f"demo-ota-image installs {pkg}")
+    wifi = tinfoil.parse_recipe("demo-ota-wifi")
+    rdepends = wifi.getVar("RDEPENDS:demo-ota-wifi").split()
+    check("wpa-supplicant" in rdepends and "wireless-regdb-static" in rdepends,
+          "demo-ota-wifi pulls in wpa-supplicant and wireless-regdb-static")
+    check(wifi.getVar("SYSTEMD_SERVICE:demo-ota-wifi") == "demo-ota-wifi.service",
+          "demo-ota-wifi enables demo-ota-wifi.service")
+    with open(local_file(wifi, "demo-ota-wifi.service")) as f:
+        unit = f.read()
+    check(f"ConditionPathExists={WIFI_CONF}" in unit and f"-c {WIFI_CONF}" in unit
+          and "-i wlan0" in unit,
+          f"demo-ota-wifi.service runs wpa_supplicant on wlan0 only if {WIFI_CONF} exists")
+    with open(local_file(wifi, "25-wlan0.network")) as f:
+        network = f.read().split()
+    check("Name=wlan0" in network and "DHCP=yes" in network,
+          "25-wlan0.network brings up wlan0 by DHCP")
+
     try:
         tinfoil.get_recipe_file("update-bundle")
         masked = False
@@ -138,6 +182,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
     check(masked, "update-bundle of meta-rauc-raspberrypi is masked (not buildable)")
 
 check_no_device_material()
+check_no_wifi_credentials()
 
 if failures:
     sys.exit(f"\n{len(failures)} check(s) failed")

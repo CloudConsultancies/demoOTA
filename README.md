@@ -76,7 +76,7 @@ any of the fleet backends below.
 | boot | firmware, bootloader, boot-slot selection |
 | rootfs A | one image slot (read-only) |
 | rootfs B | the other image slot (read-only) |
-| data | persistent: device identity, app data, logs |
+| data | persistent: the fleet's Wi-Fi config, device identity, app data, logs |
 
 - An update is written to the inactive slot, then the device reboots into it.
 - **Boot counting + hardware watchdog:** a new slot gets a limited number of boot
@@ -107,6 +107,10 @@ The design supports 1..N Raspberry Pi 4 targets, starting with the one on the de
 - **One image for every device.** Nothing device-specific is built in. Each device's
   identity (device ID, X.509 certificate) is provisioned into the data partition after
   flashing.
+- **One Wi-Fi for every device.** The SD card image carries the fleet's Wi-Fi config
+  in its data partition, written by CI from GitHub secrets. The rootfs and the RAUC
+  bundles never hold it, so it survives every update and rollback. Setup, flashing
+  and changing the Wi-Fi: [docs/wifi.md](docs/wifi.md).
 - **Groups and staged rollouts:** a canary group gets an update first, then the rest of
   the fleet.
 - **Per-device status:** current version, active slot, last update result.

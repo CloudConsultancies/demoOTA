@@ -146,9 +146,11 @@ and a newer one replaces it.
       outputs) then can't lose the sstate;
    7. checks the image: `/etc/rauc/ca.cert.pem` in the ext4 rootfs is the
       committed CA certificate, and os-release has the version (see
-      [Version](#version));
+      [Version](#version)). The rootfs holds no Wi-Fi credentials: nothing
+      in `/data`, no `ssid=` or `psk=` in `/etc`;
    8. uploads the outputs and the build-info file under their published
-      names; the bundle goes under `unsigned/`.
+      names; the bundle goes under `unsigned/`, the SD card image without
+      Wi-Fi under `no-wifi/`.
 6. Meanwhile `build-remote` prints the build log into the workflow log as
    the builder uploads it (about every minute). When the instance has
    terminated, it reads `status.json`, writes the job summary (kind,
@@ -160,7 +162,13 @@ and a newer one replaces it.
    `make bundle-check-unsigned` checks that the bundle carries the
    devices' compatible string (`demo-ota-rpi4`) and the build's version,
    and that the CA keyring refuses its signature.
-9. **Main builds only:** the job `sign` (environment `release`, no AWS)
+9. `make sdcard-fetch`, `make sdcard-wifi` and `make sdcard-upload` write
+   the fleet's Wi-Fi into the data partition of the SD card image, check
+   where the key is and isn't, make a new block map, publish the card
+   under its final name and delete the copy without Wi-Fi
+   ([docs/wifi.md](../../docs/wifi.md)). Before AWS, `make wifi-check`
+   has already failed the run if the Wi-Fi secrets are missing.
+10. **Main builds only:** the job `sign` (environment `release`, no AWS)
    re-signs the bundle with the release key, and the job `publish` (role
    `demo-ota-build`) uploads it to `builds/<stamp>/` and adds it to the
    build-info file. See [docs/signing.md](../../docs/signing.md#how-ci-signs).
@@ -200,12 +208,13 @@ deploy name of each file is kept in the build-info file.
 
 | Object | Content |
 |---|---|
-| `demo-ota-rpi4-sdcard_<stamp>.wic.bz2`, `.wic.bmap` | SD card image and its block map (same base name, so `bmaptool` finds the map) |
+| `demo-ota-rpi4-sdcard_<stamp>.wic.bz2`, `.wic.bmap` | SD card image with the fleet's Wi-Fi in its data partition, and its block map (same base name, so `bmaptool` finds the map); written by the build job ([docs/wifi.md](../../docs/wifi.md)) |
+| `no-wifi/demo-ota-rpi4-sdcard-NO-WIFI_<stamp>.wic.bz2`, `.wic.bmap` | the builder's card without Wi-Fi; the build job deletes it once the card above is up (the bucket keeps it as an older version) |
 | `demo-ota-rpi4-rootfs_<stamp>.ext4` | rootfs slot image, input of the RAUC bundle |
 | `unsigned/demo-ota-rpi4-bundle-UNSIGNED_<stamp>.raucb` | RAUC bundle signed with the build's throwaway key: no device installs it |
 | `demo-ota-rpi4-bundle_<stamp>.raucb` | **main builds only:** the same bundle signed with the release key (job `publish`) |
 | `demo-ota-rpi4-rootfs_<stamp>.manifest`, `.spdx.tar.zst` and the other `rootfs.*` files of the deploy directory | package list, SPDX |
-| `demo-ota-rpi4-build-info_<stamp>.json` | commit, branch, build kind, version, stamp, output folder, build time, workflow run, builder, and for every output its SHA-256 and Yocto deploy name. The job `publish` adds the signed bundle's hash and `signed_bundle` (signer, time, workflow run); the bucket keeps the builder's version as an older version |
+| `demo-ota-rpi4-build-info_<stamp>.json` | commit, branch, build kind, version, stamp, output folder, build time, workflow run, builder, and for every output its SHA-256 and Yocto deploy name. The build job replaces the card without Wi-Fi by the card with it and adds `sdcard_wifi` (config path, country, time, workflow run; no credentials). The job `publish` adds the signed bundle's hash and `signed_bundle` (signer, time, workflow run). The bucket keeps the earlier versions as older versions |
 | `runs/<instance ID>/build.log`, `status.json` | log and result of each run (exit code, failed step, seconds per step) |
 
 The outputs of a later build of the same commit replace those of an
@@ -234,10 +243,14 @@ so CI can't widen them. Each role may:
   its own `BuildKind`;
 - read and list its own prefix in the artifacts bucket (`builds/` or
   `branches/`), to fetch the log and outputs;
-- **`demo-ota-build` only:** write `builds/*/demo-ota-rpi4-bundle_*.raucb`
-  and `builds/*/demo-ota-rpi4-build-info_*.json`, to publish the bundle
-  signed with the release key. Nothing else in the bucket: the
+- **`demo-ota-build` only:** write `builds/*/demo-ota-rpi4-bundle_*.raucb`,
+  to publish the bundle signed with the release key. The
   throwaway-signed `...-bundle-UNSIGNED_*` doesn't match;
+- write `<prefix>/*/demo-ota-rpi4-sdcard_*.wic.bz2`, `.wic.bmap` and
+  `<prefix>/*/demo-ota-rpi4-build-info_*.json`, to publish the SD card image
+  with Wi-Fi, and delete `<prefix>/*/no-wifi/demo-ota-rpi4-sdcard-NO-WIFI_*`.
+  The card without Wi-Fi doesn't match the write pattern. Nothing else in
+  the bucket;
 - describe EC2 resources.
 
 The roles have **no** cache access. Only the host uses the cache. Their
