@@ -12,7 +12,8 @@
 # output folder is <builds|branches>/<stamp>/.
 #
 # File name base: demo-ota-rpi4-<what>_<stamp>, e.g.
-# demo-ota-rpi4-sdcard_2026-12-01_1432Z_e36c315 (the caller adds .wic.bz2).
+# demo-ota-rpi4-green-sdcard_2026-12-01_1432Z_e36c315 (the caller adds
+# .wic.xz; the image variant, #23, is part of <what>).
 #
 # The commit must be in the local repository (a shallow checkout of it is
 # enough).

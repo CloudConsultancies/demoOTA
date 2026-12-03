@@ -11,17 +11,21 @@ name: Build
 #   <stamp>:   commit date (UTC) and short SHA, e.g. 2026-12-01_1432Z_e36c315
 #              (make build-stamp); every job works it out from the commit.
 #   other ref: fails before touching AWS.
-# The builder signs the RAUC bundle with a throwaway key. The build job
-# checks that the CA keyring refuses it. The builder's SD card image has no
+# One builder run builds the image variants green, blue and red (#23), each
+# under <stamp>/<colour>/; red is broken in the way the input red_mode says
+# (app or boot; app for pushes). See yocto/README.md "Image variants".
+# The builder signs each RAUC bundle with a throwaway key. The build job
+# checks that the CA keyring refuses it. Green's SD card image has no
 # Wi-Fi (no-wifi/): the build job, main and branch builds, writes the
 # fleet's Wi-Fi (secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY)
 # into its data partition and publishes it (docs/wifi.md); without the
 # secrets the run fails before AWS. For main builds only, then:
 #   sign:      environment "release" (main only), no AWS: re-signs the
-#              bundle with the release key (docs/signing.md)
+#              bundles with the release key (docs/signing.md)
 #   publish:   no environment, role demo-ota-build: uploads the signed
-#              bundle to builds/<stamp>/ and adds it to the build-info file
-# The bundle moves between the jobs as a GitHub Actions artifact.
+#              bundles to builds/<stamp>/<colour>/ and adds each to its
+#              variant's build-info file
+# The bundles move between the jobs as GitHub Actions artifacts.
 # A main build started by a push first waits for the Infra run of the same
 # commit, if there is one, so it starts from the launch templates that
 # commit applies; a failed Infra run stops it before AWS.
@@ -38,6 +42,12 @@ on:
       - "scripts/build-stamp.sh"
       - ".github/workflows/build.yml"
   workflow_dispatch:
+    inputs:
+      red_mode:
+        description: "How the red image is broken: app (the web app fails) or boot (the kernel panics)"
+        type: choice
+        options: [app, boot]
+        default: app
 
 permissions: {}
 
@@ -69,6 +79,8 @@ jobs:
       BUILD_COMMIT: ${{ github.sha }}
       BUILD_BRANCH: ${{ github.ref_name }}
       WIFI_COUNTRY: ${{ vars.WIFI_COUNTRY }}
+      # Pushes have no inputs: app
+      RED_MODE: ${{ inputs.red_mode || 'app' }}
     steps:
       - uses: actions/checkout@v7
       - name: No signing key outside the release environment
@@ -95,13 +107,13 @@ jobs:
           role-to-assume: ${{ steps.kind.outputs.kind == 'main' && vars.AWS_BUILD_ROLE_ARN || vars.AWS_BUILD_BRANCH_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-duration-seconds: 21600
-      - run: make build-remote BUILD_KIND=${{ steps.kind.outputs.kind }}
+      - run: make build-remote BUILD_KIND=${{ steps.kind.outputs.kind }} RED_MODE="$RED_MODE"
       # Also after a failure or a cancel
       - name: Terminate the builder
         if: always() && steps.aws.outcome == 'success'
         run: make build-host-down BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: Install RAUC and the SD card tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools bmap-tools lbzip2
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rauc squashfs-tools bmap-tools xz-utils
       - run: make bundle-fetch BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: The CA keyring refuses the throwaway signature
         run: make bundle-check-unsigned BUILD_KIND=${{ steps.kind.outputs.kind }}
@@ -115,19 +127,22 @@ jobs:
         run: make sdcard-wifi BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: Publish the SD card image
         run: make sdcard-upload BUILD_KIND=${{ steps.kind.outputs.kind }}
-      - name: Pass the bundle to the sign job
+      - name: Pass the bundles to the sign job
         if: steps.kind.outputs.kind == 'main'
         uses: actions/upload-artifact@v7
         with:
           name: bundle-unsigned
+          # <colour>/unsigned/... and <colour>/...-build-info_*.json. The
+          # artifact keeps the paths below the folder the files have in
+          # common: build/bundle/, as long as there are several variants
           path: |
-            build/bundle/unsigned/
-            build/bundle/demo-ota-rpi4-build-info_*.json
+            build/bundle/*/unsigned/
+            build/bundle/*/demo-ota-rpi4-*-build-info_*.json
           retention-days: 1
           if-no-files-found: error
 
   sign:
-    name: Sign the bundle with the release key
+    name: Sign the bundles with the release key
     needs: build
     if: needs.build.outputs.kind == 'main'
     runs-on: ubuntu-24.04
@@ -153,12 +168,13 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-signed
-          path: build/bundle/signed/
+          # <colour>/signed/...
+          path: build/bundle/*/signed/
           retention-days: 1
           if-no-files-found: error
 
   publish:
-    name: Upload the signed bundle
+    name: Upload the signed bundles
     needs: [build, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -180,7 +196,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: bundle-signed
-          path: build/bundle/signed
+          path: build/bundle
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
