@@ -163,6 +163,9 @@ def check_variant(tinfoil, image, app):
     check(("red-app-fails.conf" in app.getVar("do_install")) and
           '"${DEMO_OTA_BREAK}" = "app"' in (app.getVar("do_install", expand=False) or ""),
           "demo-ota-app installs the drop-in only if DEMO_OTA_BREAK is app")
+    unitdir = app.getVar("systemd_system_unitdir")
+    check(f"{unitdir}/demo-ota-app.service.d" in app.getVar("FILES:demo-ota-app").split(),
+          f"demo-ota-app packages the drop-in directory ({unitdir}/demo-ota-app.service.d)")
 
     # Red, mode boot: init replaced, for that image only
     post = image.getVar("ROOTFS_POSTPROCESS_COMMAND").split()

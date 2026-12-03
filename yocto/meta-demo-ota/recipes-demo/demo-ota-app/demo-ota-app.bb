@@ -52,4 +52,6 @@ do_install:append() {
     fi
 }
 
-FILES:${PN} += "${sysconfdir}/demo-ota"
+# The drop-in directory exists in the red image (failure mode app) only;
+# FILES must name it, or packaging fails (installed-vs-shipped)
+FILES:${PN} += "${sysconfdir}/demo-ota ${systemd_system_unitdir}/demo-ota-app.service.d"

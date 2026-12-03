@@ -391,8 +391,9 @@ if [[ $BUILD_KIND == main ]]; then
 fi
 
 # --- 5. Checks ----------------------------------------------------------------
-# The red image's drop-in for failure mode app (demo-ota-app recipe)
-DROPIN=/lib/systemd/system/demo-ota-app.service.d/red-app-fails.conf
+# The red image's drop-in for failure mode app (demo-ota-app recipe). The
+# image is usrmerge (scarthgap's systemd), so units are under /usr/lib.
+DROPIN=/usr/lib/systemd/system/demo-ota-app.service.d/red-app-fails.conf
 
 check_image() { # check_image <colour>
   local colour=$1 version=${VERSION_OF[$1]} ext4 dir brk="" os_version os_version_id wifi
