@@ -135,17 +135,20 @@ The design supports 1..N Raspberry Pi 4 targets, starting with the one on the de
 |---|---|
 | **green** | default image, flashed once to the SD card |
 | **blue** | a regular, working update |
-| **red** | deliberately broken: fails to boot or never passes the health check |
+| **red-boot** | deliberately broken: fails to boot (the kernel panics), so the boot counter falls back |
+| **red-app** | deliberately broken: boots, but the web app fails, so the health check never passes (Phase 2) |
 
-How they are built and how red is broken: [yocto/README.md, Image variants](yocto/README.md#image-variants).
+Every build makes all four; the version (`<date>+<sha>.red-boot`) and the
+file names say which red is which. How they are built and how red is
+broken: [yocto/README.md, Image variants](yocto/README.md#image-variants).
 
 | Scenario | Steps | Expected result |
 |---|---|---|
 | Regular update | roll out blue to a device running green | device installs into the other slot, reboots, the app shows **blue** |
 | Manual rollback | trigger the rollback workflow | device switches back to the previous slot, the app shows **green** |
-| Automatic rollback | roll out red to a device running green or blue | boot fails, attempts run out or the watchdog fires; the device falls back to the image it ran before and reports a failed update |
+| Automatic rollback | roll out **red-boot** to a device running green or blue (**red-app** once the health check of Phase 2 is there) | boot fails, attempts run out or the watchdog fires; the device falls back to the image it ran before and reports a failed update |
 | Staged fleet rollout | roll out blue: canary group first, then everyone | the fleet moves to blue group by group; status is visible per device |
-| Fleet rollout aborted | roll out red, canary first | the canary rolls back automatically, the failure threshold is passed, the rollout stops; the rest of the fleet stays untouched; an incident issue is opened |
+| Fleet rollout aborted | roll out **red-boot**, canary first | the canary rolls back automatically, the failure threshold is passed, the rollout stops; the rest of the fleet stays untouched; an incident issue is opened |
 
 ## Compliance and traceability
 
@@ -156,7 +159,7 @@ vehicles) and NIS2 (operators of essential services).
 
 | Evidence | How the demo produces it |
 |---|---|
-| SBOM for every release | Yocto `create-spdx` (SPDX) for every build, stored with the bundle in the artifacts bucket: `builds/<stamp>/<colour>/demo-ota-rpi4-<colour>-sbom_<stamp>.spdx.tar.zst`, its SHA-256 in the build-info file ([outputs](infra/build/README.md#what-ends-up-in-s3)); published with a release later |
+| SBOM for every release | Yocto `create-spdx` (SPDX) for every build, stored with the bundle in the artifacts bucket: `builds/<stamp>/<variant>/demo-ota-rpi4-<variant>-sbom_<stamp>.spdx.tar.zst`, its SHA-256 in the build-info file ([outputs](infra/build/README.md#what-ends-up-in-s3)); published with a release later |
 | Known vulnerabilities | Yocto `cve-check` for every build: the image's report (`-cve_<stamp>.json`) and a summary (`-cve-summary_<stamp>.md`: unpatched CVEs by severity) next to the SBOM, hashes in the build-info file; a short version is in the Build workflow's job summary. Evidence, not a gate. Kernel CVEs are assessed by version against the kernel's own CVE records: those fixed in a 6.6 stable release up to ours count as patched; the data's commit and date are in the build-info file ([yocto/README.md](yocto/README.md#kernel-cves)) |
 | Integrity / provenance | signed RAUC bundle; hash and git commit in the release metadata |
 | Release record | GitHub release: version, changelog, SBOM, whether it is a security fix |
@@ -186,7 +189,7 @@ devices.
 
 ```
 infra/       Terraform: AWS bootstrap, build host, fleet backend
-yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red)
+yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red-app, red-boot)
 app/         demo web application (Go)
 fleet/       device provisioning, rollout and rollback helpers
 scenarios/   one directory per demo scenario: runbook + script
