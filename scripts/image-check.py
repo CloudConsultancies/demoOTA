@@ -22,6 +22,9 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   config from /data/network/ and its .network brings up wlan0 by DHCP
 - that the layer holds no Wi-Fi credentials (no ssid= or psk= line): CI
   writes them into the SD card image only
+- the evidence of every build (#24): create-spdx and cve-check inherited,
+  the CVE report as JSON only and without a warning per CVE, the NVD
+  database in DL_DIR
 - that the reference layer's update-bundle (and its development-1 key) is
   masked
 - that the layer holds no certificate or key except the CA certificate
@@ -216,6 +219,21 @@ with bb.tinfoil.Tinfoil() as tinfoil:
           "distro uses systemd")
     check("rauc" in features, "distro feature rauc is set")
     check(cfg.getVar("RPI_USE_U_BOOT") == "1", "boots through U-Boot")
+    # The evidence of every build (#24): SBOM and CVE report, the NVD
+    # database in DL_DIR (carried between builds by the cache sync)
+    inherits = cfg.getVar("INHERIT").split()
+    check("create-spdx" in inherits and "cve-check" in inherits,
+          "create-spdx and cve-check are inherited (SBOM, CVE report)")
+    check(cfg.getVar("CVE_CHECK_FORMAT_JSON") == "1" and cfg.getVar("CVE_CHECK_FORMAT_TEXT") == "0"
+          and cfg.getVar("CVE_CHECK_CREATE_MANIFEST") == "1"
+          and cfg.getVar("CVE_CHECK_MANIFEST_JSON_SUFFIX") == "json",
+          "cve-check writes the image's report as JSON only (deploy: <image link>.json)")
+    check(cfg.getVar("CVE_CHECK_SHOW_WARNINGS") == "0", "cve-check prints no warning per CVE")
+    nvd = tinfoil.parse_recipe("cve-update-nvd2-native")
+    dl_dir = os.path.realpath(cfg.getVar("DL_DIR"))
+    nvd_db = os.path.realpath(nvd.getVar("CVE_CHECK_DB_DLDIR_FILE"))
+    check(nvd_db.startswith(dl_dir + os.sep),
+          f"the NVD database is kept in DL_DIR ({nvd_db})")
 
     image = tinfoil.parse_recipe("demo-ota-image")
     check("read-only-rootfs" in image.getVar("IMAGE_FEATURES").split(),
