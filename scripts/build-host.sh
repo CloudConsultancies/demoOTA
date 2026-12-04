@@ -496,6 +496,12 @@ done
 
 # --- 6. Build-info files and upload ---------------------------------------------
 # One per variant, in its folder: files: {<name in the folder>: {sha256, deploy_name}}
+# kernel_cve_status (#56): what the kernel's CVE status in the CVE report is
+# based on, from the header of the generated file (make kernel-cve-status)
+KERNEL_CVE_FILE=$REPO_DIR/yocto/meta-demo-ota/recipes-kernel/linux/linux-raspberrypi-cve-status.inc
+kernel_cve_header() { # kernel_cve_header <field>
+  sed -n "s/^# $1: \(.*\)$/\1/p;/^[^#]/q" "$KERNEL_CVE_FILE" 2>/dev/null | head -n 1
+}
 write_info() { # write_info <colour>
   local colour=$1 info f
   info=$(info_of "$colour")
@@ -513,13 +519,20 @@ write_info() { # write_info <colour>
     --arg run "$RUN_URL" --arg instance "$INSTANCE_ID" --arg type "$INSTANCE_TYPE" \
     --arg machine "$MACHINE" --arg image "$IMAGE" --arg stamp "$STAMP" \
     --arg prefix "$OUTPUTS_PREFIX/$STAMP/$colour/" --arg variants "${VARIANTS[*]}" \
+    --arg kcve_kernel "$(kernel_cve_header Kernel)" --arg kcve_data "$(kernel_cve_header Data)" \
+    --arg kcve_commit "$(kernel_cve_header 'Data commit')" --arg kcve_date "$(kernel_cve_header 'Data date')" \
+    --arg kcve_generated "$(kernel_cve_header Generated)" \
     --slurpfile files "$WORK/hashes-$colour.json" --slurpfile names "$WORK/deploy-names-$colour.json" \
     '{commit: $commit, branch: $branch, build_kind: $kind, version: $version,
       colour: $colour, red_mode: (if $colour == "red" then $red_mode else null end),
       variants: ($variants | split(" ")), stamp: $stamp,
       output_prefix: $prefix, build_started: $started, build_time: $built, workflow_run: $run,
       builder: {instance_id: $instance, instance_type: $type},
-      machine: $machine, image: $image, files: ($files[0] * $names[0])}' >"$OUT_DIR/$info"
+      machine: $machine, image: $image,
+      kernel_cve_status: (if $kcve_kernel == "" then null else
+        {kernel: $kcve_kernel, data: $kcve_data, data_commit: $kcve_commit,
+         data_date: $kcve_date, generated: $kcve_generated} end),
+      files: ($files[0] * $names[0])}' >"$OUT_DIR/$info"
   cat "$OUT_DIR/$info"
 }
 

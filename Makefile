@@ -332,6 +332,28 @@ image-check: ## Parse-only check of the Yocto configuration of every variant (ka
 	    -c "bitbake -g demo-ota-image demo-ota-bundle >/dev/null && EXPECT_COLOUR=$$variant EXPECT_RED_MODE=$$mode python3 /repo/scripts/image-check.py"; \
 	done
 
+# Kernel CVE status (#56): the kernel CVEs our kernel version has the fix
+# for, from the kernel's own CVE records (vulns.git, shallow clone in
+# build/, refreshed on every run). Run after a kernel bump (make image-check
+# fails until then) or to refresh the data; review the diff and commit it.
+VULNS_URL        := https://git.kernel.org/pub/scm/linux/security/vulns.git
+VULNS_DIR        := build/vulns
+KERNEL_CVE_FILE  := yocto/meta-demo-ota/recipes-kernel/linux/linux-raspberrypi-cve-status.inc
+.PHONY: kernel-cve-status
+kernel-cve-status: ## Regenerate the kernel's CVE status from vulns.git (kas container); commit the result
+	mkdir -p $(KAS_LOCAL_DIR)
+	@if [ -d $(VULNS_DIR)/.git ]; then \
+	  echo "Updating $(VULNS_DIR)"; \
+	  git -C $(VULNS_DIR) fetch -q --depth 1 origin HEAD && git -C $(VULNS_DIR) reset -q --hard FETCH_HEAD; \
+	else \
+	  echo "Cloning $(VULNS_URL) (latest commit only) into $(VULNS_DIR)"; \
+	  git clone -q --depth 1 $(VULNS_URL) $(VULNS_DIR); \
+	fi
+	@# The kernel recipe requires the file: an empty one lets it parse the first time
+	@[ -f $(KERNEL_CVE_FILE) ] || touch $(KERNEL_CVE_FILE)
+	$(KAS_CONTAINER) shell $(KAS_FILE):$(VARIANT_DIR)/green.yml \
+	  -c "/repo/scripts/kernel-cve-status.sh /repo/$(VULNS_DIR) /repo/$(KERNEL_CVE_FILE)"
+
 # The boot-disk scripts of the image (demo-ota-disk), on a fake sysfs and a
 # disk image file: no root, no device (sfdisk, parted, jq)
 .PHONY: disk-test
