@@ -363,7 +363,7 @@ With 6.6.63 this barely lowers the count (green: 4277 unpatched kernel
 CVEs before, 4165 after): the NVD's ranges already left out most CVEs fixed
 up to 6.6.63, and 3961 of the open ones are fixed only in later 6.6 stable
 releases (6.6.63 is from December 2024). The status makes the count
-trustworthy; lowering it needs a newer kernel.
+trustworthy; lowering it needs a newer kernel (#58).
 
 This is version-based only: it doesn't know which drivers the Pi 4 kernel
 builds, so CVEs in code we don't compile still count as unpatched, and the
