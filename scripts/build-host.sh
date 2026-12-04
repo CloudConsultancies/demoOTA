@@ -31,7 +31,9 @@
 #      commit and colour, red broken the way BuildRedMode says and the
 #      others not, no Wi-Fi credentials in the rootfs
 #   6. outputs + a build-info file per variant to <prefix>/<stamp>/<colour>/,
-#      named demo-ota-rpi4-<colour>-<what>_<stamp>.<ext> (#41), the
+#      named demo-ota-rpi4-<colour>-<what>_<stamp>.<ext> (#41), among them
+#      the evidence (#24): SPDX SBOM, CVE report (JSON) and its summary
+#      (Markdown, scripts/cve-summary.py), which build-remote.sh shows; the
 #      throwaway-signed bundle under <colour>/unsigned/ (CI re-signs main
 #      builds), green's SD card image without Wi-Fi under green/no-wifi/
 #      (CI writes the fleet's Wi-Fi into it and publishes it, docs/wifi.md)
@@ -309,8 +311,13 @@ publish() { # publish <deploy name> <output path>
   DEPLOY_NAME[$2]=$1
 }
 # Output paths of a variant, relative to OUT_DIR:
-# the rootfs files (+ .ext4, .manifest, .spdx.tar.zst, ...)
+# the rootfs files (+ .ext4, .manifest, .testdata.json, ...)
 rootfs_of() { echo "$1/$(out_name "$1-rootfs")"; }
+# The evidence (#24): the image's SPDX SBOM (create-spdx), its CVE report
+# (cve-check, JSON) and the report's summary (scripts/cve-summary.py)
+sbom_of() { echo "$1/$(out_name "$1-sbom").spdx.tar.zst"; }
+cve_of() { echo "$1/$(out_name "$1-cve").json"; }
+cve_summary_of() { echo "$1/$(out_name "$1-cve-summary").md"; }
 # green only: .wic.xz and .wic.bmap, one base, so bmaptool finds the map.
 # Without the fleet's Wi-Fi, which the builder never sees: kept apart under
 # no-wifi/, and the name says so (CI publishes the card with Wi-Fi,
@@ -334,14 +341,19 @@ collect() { # collect <colour>: copy the variant's outputs off the deploy direct
       # still there when blue or red is built
       wic*) [[ $colour == green ]] || continue
         publish "$link" "$sdcard.$ext" || return 1 ;;
+      spdx.tar.zst) publish "$link" "$(sbom_of "$colour")" || return 1 ;;
+      # cve-check's image report (CVE_CHECK_MANIFEST_JSON_SUFFIX json)
+      json) publish "$link" "$(cve_of "$colour")" || return 1 ;;
       *) publish "$link" "$rootfs.$ext" || return 1 ;;
     esac
   done < <(find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -printf '%f\0')
-  want=("$rootfs.ext4" "$rootfs.manifest")
+  want=("$rootfs.ext4" "$rootfs.manifest" "$(sbom_of "$colour")" "$(cve_of "$colour")")
   [[ $colour == green ]] && want+=("$sdcard.wic.xz" "$sdcard.wic.bmap")
   for f in "${want[@]}"; do
     [[ -f $OUT_DIR/$f ]] || { echo "build-host: missing output $f" >&2; return 1; }
   done
+  python3 "$REPO_DIR/scripts/cve-summary.py" "$OUT_DIR/$(cve_of "$colour")" \
+    "CVE report: $colour (${VERSION_OF[$colour]})" >"$OUT_DIR/$(cve_summary_of "$colour")" || return 1
   publish "$BUNDLE-$MACHINE.raucb" "$(bundle_of "$colour")"
 }
 

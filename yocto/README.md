@@ -309,6 +309,31 @@ and Bluetooth (`linux-firmware-rpidistro`) carries. Without it the image does
 not resolve (poky's `packagegroup-base` needs that firmware). Accepted for
 this non-commercial demo (decision on #18).
 
+## SBOM and CVE report
+
+Every build of the image produces its evidence (#24, README "Compliance and
+traceability"), set in the distro (`demo-ota.conf`):
+
+- **SBOM:** `create-spdx`, which poky turns on, writes SPDX 2.2 documents
+  of the image, its packages and their recipes (`<image link>.spdx.tar.zst`).
+- **CVE report:** `cve-check` (`INHERIT += "cve-check"`) matches every
+  recipe's product name and version against the NVD and writes the image's
+  report as JSON (`<image link>.json`): each recipe in the image with its
+  CVEs, their CVSS scores and status (`Patched`, `Unpatched`, `Ignored`).
+  JSON only (`CVE_CHECK_FORMAT_TEXT = "0"`), and no bitbake warning per
+  unpatched CVE (`CVE_CHECK_SHOW_WARNINGS = "0"`): the report is evidence,
+  not a gate.
+- The NVD database is in `${DL_DIR}/CVE_CHECK/` (poky's default), so the
+  builder's cache sync carries it between builds; `cve-update-nvd2-native`
+  updates it at most once a day (`CVE_DB_UPDATE_INTERVAL`). No NVD API key:
+  the first, full fetch is slow, and a failed update keeps the old database
+  with a warning.
+
+The builder publishes both, and a Markdown summary of the CVE report
+([scripts/cve-summary.py](../scripts/cve-summary.py)), with the image:
+names and folder in [infra/build/README.md](../infra/build/README.md#what-ends-up-in-s3).
+`make image-check` checks these settings.
+
 ## Partition layout
 
 The disk (SD card or USB drive, msdos partition table) has four primary

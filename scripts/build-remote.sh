@@ -14,7 +14,8 @@
 #   RED_MODE              how the red image is broken: app or boot (default app)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (repository variable)
 #   AWS_REGION            default eu-north-1
-#   GITHUB_STEP_SUMMARY   if set (in Actions), the job summary is written there
+#   GITHUB_STEP_SUMMARY   if set (in Actions), the job summary is written there,
+#                         with the CVE summary of each variant (#24)
 #
 # The builder writes <prefix>/<stamp>/runs/<instance ID>/build.log while it
 # runs and status.json when it ends (scripts/build-host.sh). The stamp
@@ -174,4 +175,26 @@ summary <<EOF
 | Step times | $times |
 $([[ $rc == 0 ]] || echo "| Failed step | $failed |")
 EOF
+
+# A short CVE summary of each variant (#24), from its CVE report: counts by
+# severity and recipe, the CVE_SUMMARY_MAX highest-scored CVEs and where the
+# builder's full summary is. GitHub drops a job summary over 1 MB, and an
+# image's list runs to thousands of CVEs (the kernel's).
+CVE_SUMMARY_MAX=20
+if [[ $rc == 0 ]]; then
+  for colour in "${variant_list[@]}"; do
+    dir="$prefix/$stamp/$colour"
+    report="$dir/$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind" "$colour-cve").json"
+    full="$dir/$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind" "$colour-cve-summary").md"
+    if s3api get-object --bucket "$bucket" --key "$report" "$chunk" >/dev/null 2>&1 &&
+      python3 "$(dirname "$0")/cve-summary.py" --max-cves "$CVE_SUMMARY_MAX" --full "s3://$bucket/$full" \
+        "$chunk" "CVE report: $colour ($(jq -r --arg c "$colour" '.versions[$c] // empty' "$status"))" >"$chunk.md"; then
+      echo "CVE summary of $colour: s3://$bucket/$full"
+      summary <"$chunk.md"
+    else
+      echo "::warning::No CVE report of $colour at s3://$bucket/$report"
+    fi
+  done
+  rm -f "$chunk.md"
+fi
 exit "$rc"
