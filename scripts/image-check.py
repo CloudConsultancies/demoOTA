@@ -25,6 +25,10 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
 - the evidence of every build (#24): create-spdx and cve-check inherited,
   the CVE report as JSON only and without a warning per CVE, the NVD
   database in DL_DIR
+- the kernel's CVE status (#56): the kernel is linux-raspberrypi, its
+  recipe includes poky's cve-exclusion.inc and our generated
+  linux-raspberrypi-cve-status.inc, and that file was generated for the
+  kernel's LINUX_VERSION (after a kernel bump: make kernel-cve-status)
 - that the reference layer's update-bundle (and its development-1 key) is
   masked
 - that the layer holds no certificate or key except the CA certificate
@@ -138,6 +142,37 @@ def check_no_fixed_device():
                         break
     check(not found, "meta-demo-ota names no fixed boot device (mmcblk0, mmc 0) "
           f"(found in: {', '.join(sorted(found)) or 'none'})")
+
+
+KERNEL_CVE_FILE = os.path.join(LAYER, "recipes-kernel/linux/linux-raspberrypi-cve-status.inc")
+
+
+def check_kernel_cve_status(tinfoil, cfg):
+    """The kernel's CVE status (#56) is included and fits the kernel version."""
+    provider = cfg.getVar("PREFERRED_PROVIDER_virtual/kernel")
+    check(provider == "linux-raspberrypi",
+          f"the kernel is linux-raspberrypi ({provider}), the recipe the CVE status is for")
+    kernel = tinfoil.parse_recipe("linux-raspberrypi")
+    included = [os.path.realpath(f) for f in (kernel.getVar("BBINCLUDED") or "").split()]
+    check(os.path.realpath(KERNEL_CVE_FILE) in included
+          and any(f.endswith("/recipes-kernel/linux/cve-exclusion.inc") for f in included),
+          "linux-raspberrypi includes cve-exclusion.inc and linux-raspberrypi-cve-status.inc")
+    header = {}
+    if os.path.isfile(KERNEL_CVE_FILE):
+        with open(KERNEL_CVE_FILE) as f:
+            for line in f:
+                m = re.match(r"# (Kernel|Data commit|Data date|Generated): (\S+)$", line)
+                if m:
+                    header[m.group(1)] = m.group(2)
+                elif not line.startswith("#"):
+                    break
+    version = kernel.getVar("LINUX_VERSION")
+    check(header.get("Kernel") == version,
+          f"the kernel CVE status was generated for LINUX_VERSION {version} "
+          f"(file: {header.get('Kernel', 'none')}, data of {header.get('Data date', '?')}); "
+          "if not, run make kernel-cve-status and commit the file")
+    statuses = kernel.getVarFlags("CVE_STATUS") or {}
+    check(len(statuses) > 1000, f"linux-raspberrypi has CVE statuses ({len(statuses)})")
 
 
 def check_variant(tinfoil, image, app):
@@ -301,6 +336,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
           "25-wlan0.network brings up wlan0 by DHCP")
 
     check_boot_disk(tinfoil, install)
+    check_kernel_cve_status(tinfoil, cfg)
     check_variant(tinfoil, image, app)
 
     try:
