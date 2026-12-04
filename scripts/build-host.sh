@@ -15,7 +15,9 @@
 #
 #   1. host packages, AWS CLI, kas (version pinned in the Makefile)
 #   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
-#   3. caches from S3 into /work (downloads, sstate, hash equivalence DB)
+#   3. caches from S3 into /work (downloads without the git clones in
+#      git2/, which S3 breaks: the git mirror tarballs stand in for them,
+#      #53; sstate, hash equivalence DB)
 #   4. a throwaway signing key for the bundles (never uploaded), then for
 #      each variant: make image (image and bundle), as the unprivileged user
 #      builder (bitbake refuses root), in the same build directory, so the
@@ -226,9 +228,15 @@ if [[ $BUILD_KIND == branch ]]; then
 fi
 
 step "caches from S3"
+# Never the bare git clones in downloads/git2/: S3 has no empty
+# directories, so a clone comes back without refs/ and is no git
+# repository; bitbake then fails updating it from its mirror tarball
+# (#53). The tarballs (git2_*.tar.gz, BB_GENERATE_MIRROR_TARBALLS in the
+# distro) are synced instead, and bitbake unpacks them into new clones.
+GIT_CLONES='git2/*'
 sync_down() {
   as_builder mkdir -p "$WORK/downloads" "$WORK/sstate-cache" "$BUILD_DIR/cache"
-  aws s3 sync --only-show-errors "$CACHE_S3/downloads/" "$WORK/downloads/"
+  aws s3 sync --only-show-errors --exclude "$GIT_CLONES" "$CACHE_S3/downloads/" "$WORK/downloads/"
   aws s3 sync --only-show-errors "$CACHE_S3/sstate-cache/" "$WORK/sstate-cache/"
   # bitbake's hash equivalence DB (BB_HASHSERVE=auto: PERSISTENT_DIR, i.e.
   # build/cache); without it, equivalent sstate objects are not found
@@ -243,7 +251,7 @@ timed cache_down sync_down
 # it succeeded, failed or timed out, so its finished tasks are not built
 # again even if a later step (outputs, checks) fails
 sync_up() {
-  aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/downloads/" "$CACHE_S3/downloads/"
+  aws s3 sync --only-show-errors --exclude '*.lock' --exclude "$GIT_CLONES" "$WORK/downloads/" "$CACHE_S3/downloads/"
   aws s3 sync --only-show-errors --exclude '*.lock' "$WORK/sstate-cache/" "$CACHE_S3/sstate-cache/"
   local db=$BUILD_DIR/cache/hashserv.db
   [[ -s $db ]] || return 0
