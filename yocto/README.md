@@ -339,10 +339,9 @@ names and folder in [infra/build/README.md](../infra/build/README.md#what-ends-u
 ### Kernel CVEs
 
 `cve-check` matches the kernel (`linux-raspberrypi`) by product name and
-version only. Without a status per CVE, it would report every Linux CVE the
-NVD lists for 6.6.63 as unpatched (4277 of 4299 in green's first report),
-although many were fixed in 6.6 stable releases up to ours (#56). So the
-kernel recipe carries a status for each kernel CVE
+version only, against the NVD's version ranges, which can miss a fix in a
+stable release. So the kernel recipe carries a status for each kernel CVE,
+from the kernel's own records (#56)
 ([`linux-raspberrypi_%.bbappend`](meta-demo-ota/recipes-kernel/linux/linux-raspberrypi_%25.bbappend)):
 
 - [`linux-raspberrypi-cve-status.inc`](meta-demo-ota/recipes-kernel/linux/linux-raspberrypi-cve-status.inc),
@@ -359,6 +358,12 @@ kernel recipe carries a status for each kernel CVE
 - poky's `cve-exclusion.inc`: hand-written statuses that don't depend on
   the version (CVEs specific to RHEL, Android, ...; disputed ones),
   `Ignored` in the report.
+
+With 6.6.63 this barely lowers the count (green: 4277 unpatched kernel
+CVEs before, 4165 after): the NVD's ranges already left out most CVEs fixed
+up to 6.6.63, and 3961 of the open ones are fixed only in later 6.6 stable
+releases (6.6.63 is from December 2024). The status makes the count
+trustworthy; lowering it needs a newer kernel (#58).
 
 This is version-based only: it doesn't know which drivers the Pi 4 kernel
 builds, so CVEs in code we don't compile still count as unpatched, and the
