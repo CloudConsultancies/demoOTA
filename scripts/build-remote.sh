@@ -14,7 +14,8 @@
 #   RED_MODE              how the red image is broken: app or boot (default app)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (repository variable)
 #   AWS_REGION            default eu-north-1
-#   GITHUB_STEP_SUMMARY   if set (in Actions), the job summary is written there
+#   GITHUB_STEP_SUMMARY   if set (in Actions), the job summary is written there,
+#                         with the CVE summary of each variant (#24)
 #
 # The builder writes <prefix>/<stamp>/runs/<instance ID>/build.log while it
 # runs and status.json when it ends (scripts/build-host.sh). The stamp
@@ -174,4 +175,18 @@ summary <<EOF
 | Step times | $times |
 $([[ $rc == 0 ]] || echo "| Failed step | $failed |")
 EOF
+
+# The CVE summary of each variant (#24), made by the builder next to its
+# SBOM and CVE report (scripts/cve-summary.py)
+if [[ $rc == 0 ]]; then
+  for colour in "${variant_list[@]}"; do
+    key="$prefix/$stamp/$colour/$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind" "$colour-cve-summary").md"
+    if s3api get-object --bucket "$bucket" --key "$key" "$chunk" >/dev/null 2>&1; then
+      echo "CVE summary of $colour: s3://$bucket/$key"
+      summary <"$chunk"
+    else
+      echo "::warning::No CVE summary of $colour at s3://$bucket/$key"
+    fi
+  done
+fi
 exit "$rc"

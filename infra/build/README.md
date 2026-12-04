@@ -153,8 +153,14 @@ and a newer one replaces it.
       and the bundle `demo-ota-bundle`, which is signed with the throwaway
       key. The variants use the same build directory, so they share the
       sstate: after the first one, only what depends on the colour and
-      version is built again. Each variant's outputs are copied off right
-      after its build, because the next one writes the same deploy names;
+      version is built again. Each build also writes the image's SBOM
+      (`create-spdx`) and CVE report (`cve-check`, against the NVD
+      database in `downloads/CVE_CHECK/`, updated at most once a day; the
+      first fetch of the whole database, without an NVD API key, adds some
+      20 to 40 min once). Each variant's outputs are copied off right
+      after its build, because the next one writes the same deploy names,
+      and the CVE report gets a Markdown summary
+      ([scripts/cve-summary.py](../../scripts/cve-summary.py));
    6. **main builds:** syncs the caches back to S3 right away, also when
       `make image` failed or timed out. A step that fails later (checks,
       outputs) then can't lose the sstate;
@@ -173,8 +179,8 @@ and a newer one replaces it.
 6. Meanwhile `build-remote` prints the build log into the workflow log as
    the builder uploads it (about every minute). When the instance has
    terminated, it reads `status.json`, writes the job summary (kind,
-   version of each variant, red failure mode, S3 location, step times) and
-   exits with the build's exit code.
+   version of each variant, red failure mode, S3 location, step times,
+   then each variant's CVE summary) and exits with the build's exit code.
 7. `make build-host-down BUILD_KIND=<kind>` runs next, also after a
    failure or a cancel.
 8. `make bundle-fetch` downloads the throwaway-signed bundle and the
@@ -236,13 +242,17 @@ file.
 | `demo-ota-rpi4-<colour>-rootfs_<stamp>.ext4` | rootfs slot image, input of the RAUC bundle |
 | `unsigned/demo-ota-rpi4-<colour>-bundle-UNSIGNED_<stamp>.raucb` | RAUC bundle signed with the build's throwaway key: no device installs it |
 | `demo-ota-rpi4-<colour>-bundle_<stamp>.raucb` | **main builds only:** the same bundle signed with the release key (job `publish`) |
-| `demo-ota-rpi4-<colour>-rootfs_<stamp>.manifest`, `.spdx.tar.zst` and the other `rootfs.*` files of the deploy directory | package list, SPDX |
+| `demo-ota-rpi4-<colour>-sbom_<stamp>.spdx.tar.zst` | SBOM of the image: SPDX 2.2 documents of the image, its packages and their recipes (Yocto `create-spdx`) |
+| `demo-ota-rpi4-<colour>-cve_<stamp>.json` | CVE report of the image: every recipe in it with its CVEs from the NVD and their status (patched, unpatched, ignored), CVSS scores (Yocto `cve-check`) |
+| `demo-ota-rpi4-<colour>-cve-summary_<stamp>.md` | summary of the CVE report: unpatched CVEs by severity, recipes without an NVD record, the list of unpatched CVEs ([scripts/cve-summary.py](../../scripts/cve-summary.py)); also in the job summary of the Build workflow |
+| `demo-ota-rpi4-<colour>-rootfs_<stamp>.manifest` and the other `rootfs.*` files of the deploy directory | package list, test data |
 | `demo-ota-rpi4-<colour>-build-info_<stamp>.json` | commit, branch, build kind, the variant's version and colour, red's failure mode (`red_mode`, red only), the variants of the run, stamp, output folder, build time, workflow run, builder, and for every output of the variant its SHA-256 and Yocto deploy name. For green, the build job replaces the card without Wi-Fi by the card with it and adds `sdcard_wifi` (config path, country, time, workflow run; no credentials). The job `publish` adds the signed bundle's hash and `signed_bundle` (signer, time, workflow run). The bucket keeps the earlier versions as older versions |
 | `runs/<instance ID>/build.log`, `status.json` (in `<stamp>/`) | log and result of each run (exit code, failed step, version of each variant, red's failure mode, seconds per step) |
 
 The outputs of a later build of the same commit replace those of an
 earlier one (the bucket keeps old versions for 7 days); each run keeps its
-own log. The cache bucket holds `downloads/`, `sstate-cache/` and
+own log. The cache bucket holds `downloads/` (with the NVD database of
+`cve-check` in `downloads/CVE_CHECK/`), `sstate-cache/` and
 `hashserv.db`, written by main builds only.
 
 ## Roles (in the bootstrap)
