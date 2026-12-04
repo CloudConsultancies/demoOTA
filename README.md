@@ -156,8 +156,8 @@ vehicles) and NIS2 (operators of essential services).
 
 | Evidence | How the demo produces it |
 |---|---|
-| SBOM for every release | Yocto `create-spdx` (SPDX), published with the bundle |
-| Known vulnerabilities | Yocto CVE check report for each build |
+| SBOM for every release | Yocto `create-spdx` (SPDX) for every build, stored with the bundle in the artifacts bucket: `builds/<stamp>/<colour>/demo-ota-rpi4-<colour>-sbom_<stamp>.spdx.tar.zst`, its SHA-256 in the build-info file ([outputs](infra/build/README.md#what-ends-up-in-s3)); published with a release later |
+| Known vulnerabilities | Yocto `cve-check` for every build: the image's report (`-cve_<stamp>.json`) and a summary (`-cve-summary_<stamp>.md`: unpatched CVEs by severity) next to the SBOM, hashes in the build-info file; the summary is in the Build workflow's job summary. Evidence, not a gate |
 | Integrity / provenance | signed RAUC bundle; hash and git commit in the release metadata |
 | Release record | GitHub release: version, changelog, SBOM, whether it is a security fix |
 | Rollout audit log | who started or approved the rollout, target group, timestamps |
