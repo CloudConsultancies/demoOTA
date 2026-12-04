@@ -41,7 +41,8 @@ python () {
     if colour not in ('green', 'blue', 'red'):
         bb.fatal(f"DEMO_OTA_COLOUR is '{colour}', not green, blue or red")
     if colour == 'red' and d.getVar('DEMO_OTA_RED_MODE') not in ('app', 'boot'):
-        bb.fatal(f"DEMO_OTA_RED_MODE is '{d.getVar('DEMO_OTA_RED_MODE')}', not app or boot")
+        bb.fatal(f"DEMO_OTA_RED_MODE is '{d.getVar('DEMO_OTA_RED_MODE')}', not app or boot "
+                 "(build red as variant red-app or red-boot)")
 }
 
 # The red image in failure mode "boot" (#23): /sbin/init is a script that

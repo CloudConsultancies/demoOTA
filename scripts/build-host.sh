@@ -9,9 +9,8 @@
 #                     BuildStamp (the output folder name, scripts/build-stamp.sh;
 #                     checked against the commit after the clone),
 #                     BuildBranch, BuildRun (optional, for the build-info file),
-#                     BuildVariants (the image variants to build, #23;
-#                     default "green blue red"), BuildRedMode (app|boot,
-#                     default app)
+#                     BuildVariants (the image variants to build, #23, #52;
+#                     default "green blue red-app red-boot")
 #
 #   1. host packages, AWS CLI, kas (version pinned in the Makefile)
 #   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
@@ -21,20 +20,20 @@
 #   4. a throwaway signing key for the bundles (never uploaded), then for
 #      each variant: make image (image and bundle), as the unprivileged user
 #      builder (bitbake refuses root), in the same build directory, so the
-#      variants share the sstate and only what depends on the colour is
+#      variants share the sstate and only what depends on the variant is
 #      built again; its outputs are copied off right away, because the next
 #      variant writes the same deploy names. Main builds then sync the
 #      caches back right away (also after a failed or timed-out make
 #      image), so a later failing step can't lose them
 #   5. checks on each variant's image: RAUC keyring is our CA, os-release
 #      has the variant's version, /etc/demo-ota/image (web app) the version,
-#      commit and colour, red broken the way BuildRedMode says and the
+#      commit and colour, red-app and red-boot broken in their way and the
 #      others not, no Wi-Fi credentials in the rootfs
-#   6. outputs + a build-info file per variant to <prefix>/<stamp>/<colour>/,
-#      named demo-ota-rpi4-<colour>-<what>_<stamp>.<ext> (#41), among them
+#   6. outputs + a build-info file per variant to <prefix>/<stamp>/<variant>/,
+#      named demo-ota-rpi4-<variant>-<what>_<stamp>.<ext> (#41), among them
 #      the evidence (#24): SPDX SBOM, CVE report (JSON) and its summary
 #      (Markdown, scripts/cve-summary.py), which build-remote.sh shows; the
-#      throwaway-signed bundle under <colour>/unsigned/ (CI re-signs main
+#      throwaway-signed bundle under <variant>/unsigned/ (CI re-signs main
 #      builds), green's SD card image without Wi-Fi under green/no-wifi/
 #      (CI writes the fleet's Wi-Fi into it and publishes it, docs/wifi.md)
 #
@@ -85,26 +84,30 @@ STAMP=$(imds tags/instance/BuildStamp 2>/dev/null) || STAMP=""
 [[ $STAMP =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}Z_${BUILD_COMMIT:0:7}(-branch)?$ ]] \
   || { echo "build-host: tag BuildStamp '$STAMP' is not a stamp of $BUILD_COMMIT" >&2; exit 1; }
 
-# The image variants (#23), in build order, and how red is broken
-VARIANTS=$(imds tags/instance/BuildVariants 2>/dev/null) || VARIANTS="green blue red"
-RED_MODE=$(imds tags/instance/BuildRedMode 2>/dev/null) || RED_MODE=app
+# The image variants (#23), in build order. Red comes in two, one per way
+# it is broken (#52): red-app and red-boot
+VARIANTS=$(imds tags/instance/BuildVariants 2>/dev/null) || VARIANTS="green blue red-app red-boot"
 read -ra VARIANTS <<<"$VARIANTS"
 ((${#VARIANTS[@]} > 0)) || { echo "build-host: tag BuildVariants names no variant" >&2; exit 1; }
 declare -A SEEN=()
-for colour in "${VARIANTS[@]}"; do
-  [[ $colour =~ ^(green|blue|red)$ ]] || { echo "build-host: unknown variant '$colour' (green, blue, red)" >&2; exit 1; }
-  [[ -z ${SEEN[$colour]:-} ]] || { echo "build-host: variant $colour is named twice" >&2; exit 1; }
-  SEEN[$colour]=1
+for variant in "${VARIANTS[@]}"; do
+  [[ $variant =~ ^(green|blue|red-app|red-boot)$ ]] \
+    || { echo "build-host: unknown variant '$variant' (green, blue, red-app, red-boot)" >&2; exit 1; }
+  [[ -z ${SEEN[$variant]:-} ]] || { echo "build-host: variant $variant is named twice" >&2; exit 1; }
+  SEEN[$variant]=1
 done
-[[ $RED_MODE =~ ^(app|boot)$ ]] || { echo "build-host: tag BuildRedMode '$RED_MODE' is not app or boot" >&2; exit 1; }
+# The colour of a variant (red-app, red-boot: red) and how it is broken
+# (red-app: app, red-boot: boot, the others: nothing)
+colour_of() { echo "${1%%-*}"; }
+red_mode_of() { [[ $1 == red-* ]] && echo "${1#red-}" || true; }
 
-# The version of each variant: <date>+<short sha>.<colour>[.branch]
+# The version of each variant: <date>+<short sha>.<variant>[.branch]
 SHORT_SHA=${BUILD_COMMIT:0:7}
 DATE=$(date -u +%Y.%m.%d)
 declare -A VERSION_OF
-for colour in "${VARIANTS[@]}"; do
-  VERSION_OF[$colour]="$DATE+$SHORT_SHA.$colour"
-  [[ $BUILD_KIND == branch ]] && VERSION_OF[$colour]+=".branch"
+for variant in "${VARIANTS[@]}"; do
+  VERSION_OF[$variant]="$DATE+$SHORT_SHA.$variant"
+  [[ $BUILD_KIND == branch ]] && VERSION_OF[$variant]+=".branch"
 done
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
@@ -151,11 +154,11 @@ finish() {
   upload_log
   local versions
   versions=$(for c in "${VARIANTS[@]}"; do jq -n --arg c "$c" --arg v "${VERSION_OF[$c]}" '{($c): $v}'; done | jq -cs 'add')
-  jq -n --argjson rc "$rc" --arg step "$STEP" --argjson versions "$versions" --arg red_mode "$RED_MODE" \
+  jq -n --argjson rc "$rc" --arg step "$STEP" --argjson versions "$versions" \
     --arg kind "$BUILD_KIND" --arg commit "$BUILD_COMMIT" --arg instance "$INSTANCE_ID" \
     --arg type "$INSTANCE_TYPE" --arg started "$STARTED" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg outputs "$OUT_S3/" --argjson seconds "$(timings_json)" \
-    '{exit_code: $rc, failed_step: (if $rc == 0 then null else $step end), versions: $versions, red_mode: $red_mode,
+    '{exit_code: $rc, failed_step: (if $rc == 0 then null else $step end), versions: $versions,
       build_kind: $kind, commit: $commit, instance_id: $instance, instance_type: $type,
       started: $started, finished: $finished, outputs: $outputs, seconds: $seconds}' \
     > "$WORK/status.json"
@@ -168,8 +171,8 @@ trap finish EXIT
 as_builder() { runuser -u "$BUILD_USER" -- env HOME="/home/$BUILD_USER" LANG=en_US.UTF-8 PATH="/opt/kas/bin:$PATH" "$@"; }
 
 echo "build-host: $BUILD_KIND build of $BUILD_COMMIT on $INSTANCE_ID ($INSTANCE_TYPE)"
-for colour in "${VARIANTS[@]}"; do
-  echo "  variant $colour: version ${VERSION_OF[$colour]}$([[ $colour == red ]] && echo ", failure mode $RED_MODE")"
+for variant in "${VARIANTS[@]}"; do
+  echo "  variant $variant: version ${VERSION_OF[$variant]}"
 done
 
 # --- 1. Host ----------------------------------------------------------------
@@ -301,7 +304,7 @@ throwaway_key
 # --- Outputs of a variant -----------------------------------------------------
 # The stable deploy names are symlinks to the timestamped files of the
 # variant built last: each variant's outputs are copied off right after its
-# build. Published under self-describing names (#41) in <colour>/; each
+# build. Published under self-describing names (#41) in <variant>/; each
 # file's Yocto name goes into the variant's build-info file.
 DEPLOY=$BUILD_DIR/tmp/deploy/images/$MACHINE
 BASE=$IMAGE-$MACHINE.rootfs
@@ -328,44 +331,44 @@ sdcard_of() { echo "$1/no-wifi/$(out_name "$1-sdcard-NO-WIFI")"; }
 bundle_of() { echo "$1/unsigned/$(out_name "$1-bundle-UNSIGNED").raucb"; }
 info_of() { echo "$1/$(out_name "$1-build-info").json"; }
 
-collect() { # collect <colour>: copy the variant's outputs off the deploy directory
-  local colour=$1 rootfs sdcard link ext f want
-  rootfs=$(rootfs_of "$colour")
-  sdcard=$(sdcard_of "$colour")
-  mkdir -p "$OUT_DIR/$colour/unsigned"
-  [[ $colour == green ]] && mkdir -p "$OUT_DIR/$colour/no-wifi"
+collect() { # collect <variant>: copy the variant's outputs off the deploy directory
+  local variant=$1 rootfs sdcard link ext f want
+  rootfs=$(rootfs_of "$variant")
+  sdcard=$(sdcard_of "$variant")
+  mkdir -p "$OUT_DIR/$variant/unsigned"
+  [[ $variant == green ]] && mkdir -p "$OUT_DIR/$variant/no-wifi"
   while IFS= read -r -d '' link; do
     ext=${link#"$BASE."}
     case $ext in
       # Only green has an SD card image; after a green build its links are
-      # still there when blue or red is built
-      wic*) [[ $colour == green ]] || continue
+      # still there when blue or a red is built
+      wic*) [[ $variant == green ]] || continue
         publish "$link" "$sdcard.$ext" || return 1 ;;
-      spdx.tar.zst) publish "$link" "$(sbom_of "$colour")" || return 1 ;;
+      spdx.tar.zst) publish "$link" "$(sbom_of "$variant")" || return 1 ;;
       # cve-check's image report (CVE_CHECK_MANIFEST_JSON_SUFFIX json)
-      json) publish "$link" "$(cve_of "$colour")" || return 1 ;;
+      json) publish "$link" "$(cve_of "$variant")" || return 1 ;;
       *) publish "$link" "$rootfs.$ext" || return 1 ;;
     esac
   done < <(find "$DEPLOY" -maxdepth 1 -type l -name "$BASE.*" -printf '%f\0')
-  want=("$rootfs.ext4" "$rootfs.manifest" "$(sbom_of "$colour")" "$(cve_of "$colour")")
-  [[ $colour == green ]] && want+=("$sdcard.wic.xz" "$sdcard.wic.bmap")
+  want=("$rootfs.ext4" "$rootfs.manifest" "$(sbom_of "$variant")" "$(cve_of "$variant")")
+  [[ $variant == green ]] && want+=("$sdcard.wic.xz" "$sdcard.wic.bmap")
   for f in "${want[@]}"; do
     [[ -f $OUT_DIR/$f ]] || { echo "build-host: missing output $f" >&2; return 1; }
   done
-  python3 "$REPO_DIR/scripts/cve-summary.py" "$OUT_DIR/$(cve_of "$colour")" \
-    "CVE report: $colour (${VERSION_OF[$colour]})" >"$OUT_DIR/$(cve_summary_of "$colour")" || return 1
-  publish "$BUNDLE-$MACHINE.raucb" "$(bundle_of "$colour")"
+  python3 "$REPO_DIR/scripts/cve-summary.py" "$OUT_DIR/$(cve_of "$variant")" \
+    "CVE report: $variant (${VERSION_OF[$variant]})" >"$OUT_DIR/$(cve_summary_of "$variant")" || return 1
+  publish "$BUNDLE-$MACHINE.raucb" "$(bundle_of "$variant")"
 }
 
 # --- 4. Build ---------------------------------------------------------------
 # The variants one after another, in the same build directory: they share
-# the sstate, so after the first one only what depends on the colour and
+# the sstate, so after the first one only what depends on the variant and
 # the version is built again (the web app's install, os-release, the image,
 # the bundle).
 failed_step=""
 build_rc=0
-for colour in "${VARIANTS[@]}"; do
-  step "make image VARIANT=$colour"
+for variant in "${VARIANTS[@]}"; do
+  step "make image VARIANT=$variant"
   budget=$(build_budget)
   if ((budget <= 600)); then
     echo "build-host: only ${budget} s left before the time limit" >&2
@@ -375,25 +378,25 @@ for colour in "${VARIANTS[@]}"; do
   echo "make image may run $((budget / 60)) min ($RESERVE_MIN min kept for the uploads before the time limit)"
   t0=$SECONDS
   as_builder env KAS_WORK_DIR="$WORK" DL_DIR="$WORK/downloads" SSTATE_DIR="$WORK/sstate-cache" \
-    DEMO_OTA_VERSION="${VERSION_OF[$colour]}" DEMO_OTA_COMMIT="$BUILD_COMMIT" \
+    DEMO_OTA_VERSION="${VERSION_OF[$variant]}" DEMO_OTA_COMMIT="$BUILD_COMMIT" \
     timeout --signal=INT --kill-after=10m "$budget" \
-    make -C "$REPO_DIR" image VARIANT="$colour" RED_MODE="$RED_MODE" || build_rc=$?
-  SECONDS_OF[build_$colour]=$((SECONDS - t0))
+    make -C "$REPO_DIR" image VARIANT="$variant" || build_rc=$?
+  SECONDS_OF[build_$variant]=$((SECONDS - t0))
   ((build_rc == 0)) || break
-  if ! collect "$colour"; then
+  if ! collect "$variant"; then
     build_rc=1
-    failed_step="outputs of $colour"
+    failed_step="outputs of $variant"
     break
   fi
 done
 
 if ((build_rc != 0)); then
   if ((build_rc == 124 || build_rc == 137)); then
-    echo "build-host: make image ran out of time (variant $colour)" >&2
+    echo "build-host: make image ran out of time (variant $variant)" >&2
   elif [[ -z $failed_step ]]; then
-    echo "build-host: make image failed for variant $colour (exit $build_rc)" >&2
+    echo "build-host: make image failed for variant $variant (exit $build_rc)" >&2
   fi
-  failed_step=${failed_step:-"make image VARIANT=$colour"}
+  failed_step=${failed_step:-"make image VARIANT=$variant"}
   if [[ $BUILD_KIND == main ]]; then
     step "caches to S3 (what was built so far)"
     timed cache_up sync_up
@@ -411,17 +414,19 @@ if [[ $BUILD_KIND == main ]]; then
 fi
 
 # --- 5. Checks ----------------------------------------------------------------
-# The red image's drop-in for failure mode app (demo-ota-app recipe). The
+# The red-app image's drop-in for failure mode app (demo-ota-app recipe). The
 # image is usrmerge (scarthgap's systemd), so units are under /usr/lib.
 DROPIN=/usr/lib/systemd/system/demo-ota-app.service.d/red-app-fails.conf
 
-check_image() { # check_image <colour>
-  local colour=$1 version=${VERSION_OF[$1]} ext4 dir brk="" os_version os_version_id wifi
-  ext4=$OUT_DIR/$(rootfs_of "$colour").ext4
-  dir=$WORK/check-$colour
+check_image() { # check_image <variant>
+  local variant=$1 version=${VERSION_OF[$1]} colour brk ext4 dir os_version os_version_id wifi
+  colour=$(colour_of "$variant")
+  brk=$(red_mode_of "$variant")
+  ext4=$OUT_DIR/$(rootfs_of "$variant").ext4
+  dir=$WORK/check-$variant
   mkdir -p "$dir"
-  fail() { echo "build-host: $colour: $*" >&2; exit 1; }
-  echo "--- variant $colour (version $version)"
+  fail() { echo "build-host: $variant: $*" >&2; exit 1; }
+  echo "--- variant $variant (version $version)"
 
   debugfs -R "cat /etc/rauc/ca.cert.pem" "$ext4" >"$dir/keyring.pem" 2>/dev/null
   cmp -s "$dir/keyring.pem" "$REPO_DIR/yocto/meta-demo-ota/recipes-core/rauc/files/ca.cert.pem" \
@@ -441,7 +446,7 @@ check_image() { # check_image <colour>
   echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$dir/os-release" | tr '\n' ' ')"
 
   # The web app's values (demo-ota-app recipe): this variant's version and
-  # colour, this build's commit
+  # colour (red for both reds), this build's commit
   debugfs -R "cat /etc/demo-ota/image" "$ext4" >"$dir/demo-ota-image" 2>/dev/null
   if ! grep -qxF "VERSION=$version" "$dir/demo-ota-image" ||
     ! grep -qxF "COMMIT=$BUILD_COMMIT" "$dir/demo-ota-image" ||
@@ -452,7 +457,6 @@ check_image() { # check_image <colour>
   echo "ok  /etc/demo-ota/image: $(grep -v '^#' "$dir/demo-ota-image" | tr '\n' ' ')"
 
   # Broken the way the variant should be, and the others not (#23)
-  [[ $colour == red ]] && brk=$RED_MODE
   debugfs -R "stat /sbin/init" "$ext4" >"$dir/init-stat" 2>/dev/null
   debugfs -R "cat /sbin/init" "$ext4" >"$dir/init" 2>/dev/null
   if [[ $brk == boot ]]; then
@@ -490,8 +494,8 @@ check_image() { # check_image <colour>
 }
 
 step "checks on the images"
-for colour in "${VARIANTS[@]}"; do
-  check_image "$colour"
+for variant in "${VARIANTS[@]}"; do
+  check_image "$variant"
 done
 
 # --- 6. Build-info files and upload ---------------------------------------------
@@ -502,29 +506,30 @@ KERNEL_CVE_FILE=$REPO_DIR/yocto/meta-demo-ota/recipes-kernel/linux/linux-raspber
 kernel_cve_header() { # kernel_cve_header <field>
   sed -n "s/^# $1: \(.*\)$/\1/p;/^[^#]/q" "$KERNEL_CVE_FILE" 2>/dev/null | head -n 1
 }
-write_info() { # write_info <colour>
-  local colour=$1 info f
-  info=$(info_of "$colour")
+write_info() { # write_info <variant>
+  local variant=$1 info f
+  info=$(info_of "$variant")
   (
-    cd "$OUT_DIR/$colour"
+    cd "$OUT_DIR/$variant"
     find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum -- | jq -R 'split("  ") | {(.[1]): {sha256: .[0]}}' | jq -s 'add'
-  ) >"$WORK/hashes-$colour.json"
+  ) >"$WORK/hashes-$variant.json"
   for f in "${!DEPLOY_NAME[@]}"; do
-    [[ $f == "$colour/"* ]] || continue
-    jq -n --arg f "${f#"$colour/"}" --arg d "${DEPLOY_NAME[$f]}" '{($f): {deploy_name: $d}}'
-  done | jq -s 'add // {}' >"$WORK/deploy-names-$colour.json"
+    [[ $f == "$variant/"* ]] || continue
+    jq -n --arg f "${f#"$variant/"}" --arg d "${DEPLOY_NAME[$f]}" '{($f): {deploy_name: $d}}'
+  done | jq -s 'add // {}' >"$WORK/deploy-names-$variant.json"
   jq -n --arg commit "$BUILD_COMMIT" --arg branch "$BRANCH" --arg kind "$BUILD_KIND" \
-    --arg version "${VERSION_OF[$colour]}" --arg colour "$colour" --arg red_mode "$RED_MODE" \
+    --arg version "${VERSION_OF[$variant]}" --arg variant "$variant" \
+    --arg colour "$(colour_of "$variant")" --arg red_mode "$(red_mode_of "$variant")" \
     --arg started "$STARTED" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg run "$RUN_URL" --arg instance "$INSTANCE_ID" --arg type "$INSTANCE_TYPE" \
     --arg machine "$MACHINE" --arg image "$IMAGE" --arg stamp "$STAMP" \
-    --arg prefix "$OUTPUTS_PREFIX/$STAMP/$colour/" --arg variants "${VARIANTS[*]}" \
+    --arg prefix "$OUTPUTS_PREFIX/$STAMP/$variant/" --arg variants "${VARIANTS[*]}" \
     --arg kcve_kernel "$(kernel_cve_header Kernel)" --arg kcve_data "$(kernel_cve_header Data)" \
     --arg kcve_commit "$(kernel_cve_header 'Data commit')" --arg kcve_date "$(kernel_cve_header 'Data date')" \
     --arg kcve_generated "$(kernel_cve_header Generated)" \
-    --slurpfile files "$WORK/hashes-$colour.json" --slurpfile names "$WORK/deploy-names-$colour.json" \
+    --slurpfile files "$WORK/hashes-$variant.json" --slurpfile names "$WORK/deploy-names-$variant.json" \
     '{commit: $commit, branch: $branch, build_kind: $kind, version: $version,
-      colour: $colour, red_mode: (if $colour == "red" then $red_mode else null end),
+      variant: $variant, colour: $colour, red_mode: (if $red_mode == "" then null else $red_mode end),
       variants: ($variants | split(" ")), stamp: $stamp,
       output_prefix: $prefix, build_started: $started, build_time: $built, workflow_run: $run,
       builder: {instance_id: $instance, instance_type: $type},
@@ -536,9 +541,9 @@ write_info() { # write_info <colour>
   cat "$OUT_DIR/$info"
 }
 
-for colour in "${VARIANTS[@]}"; do
-  step "build-info file $(info_of "$colour")"
-  write_info "$colour"
+for variant in "${VARIANTS[@]}"; do
+  step "build-info file $(info_of "$variant")"
+  write_info "$variant"
 done
 
 step "upload outputs to $OUT_S3/"

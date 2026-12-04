@@ -1,0 +1,17 @@
+# Variant red-boot (#23, #52): an update of green that is broken on purpose:
+# /sbin/init exits at once, so the kernel panics and reboots (panic=5), and
+# U-Boot's boot counter falls back to the other slot. See yocto/README.md
+# "How red is broken"; red-app.yml is the other way.
+# Overlay on demo-ota.yml:
+#   kas build yocto/kas/demo-ota.yml:yocto/kas/variants/red-boot.yml
+# (make image VARIANT=red-boot)
+
+header:
+  version: 18
+
+local_conf_header:
+  demo-ota-variant: |
+    DEMO_OTA_COLOUR = "red"
+    DEMO_OTA_RED_MODE = "boot"
+    # An update only: the bundle, no SD card image
+    DEMO_OTA_SDCARD = "0"

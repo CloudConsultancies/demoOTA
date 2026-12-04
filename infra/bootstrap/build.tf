@@ -14,7 +14,7 @@
 #   bucket;
 # - main only: upload the bundles signed with the release key, one per
 #   image variant, and the updated build-info files to
-#   builds/<stamp>/<colour>/ (#21, names #41, variants #23). The
+#   builds/<stamp>/<variant>/ (#21, names #41, variants #23, #52). The
 #   throwaway-signed bundles (unsigned/...-bundle-UNSIGNED_*) don't match
 #   the pattern: they can't be published. The signing job itself
 #   runs in the "release" environment, whose subject no role trusts;
@@ -30,9 +30,9 @@
 # which neither role trusts.
 # ---------------------------------------------------------------------------
 locals {
-  # The image variants (yocto/kas/variants/, #23); only green has an SD
+  # The image variants (yocto/kas/variants/, #23, #52); only green has an SD
   # card image
-  image_variants = ["green", "blue", "red"]
+  image_variants = ["green", "blue", "red-app", "red-boot"]
 
   build_kinds = {
     main = {

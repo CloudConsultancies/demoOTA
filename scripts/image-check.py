@@ -33,12 +33,12 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   masked
 - that the layer holds no certificate or key except the CA certificate
   (the image is device-neutral)
-- the image variant (#23) of the kas overlay this runs with, named by the
-  environment (EXPECT_COLOUR green|blue|red, EXPECT_RED_MODE app|boot; make
+- the image variant (#23, #52) of the kas overlay this runs with, named by
+  the environment (EXPECT_VARIANT green|blue|red-app|red-boot; make
   image-check runs every variant): its colour, the SD card image (wic.xz +
-  bmap) for green only, red broken in the expected way (app: a drop-in
-  makes the web app's service fail; boot: /sbin/init replaced) and the
-  others not broken, and panic=5 on the kernel command line
+  bmap) for green only, red-app and red-boot broken in their way (app: a
+  drop-in makes the web app's service fail; boot: /sbin/init replaced) and
+  the others not broken, and panic=5 on the kernel command line
 """
 import os
 import re
@@ -66,6 +66,14 @@ OVERRIDES = [
     ("base-files", "fstab"),
     ("udev-extraconf", "raspberrypi-rauc.rules"),
 ]
+
+# The variants (make ALL_VARIANTS): colour, and what is broken
+VARIANTS = {
+    "green": ("green", ""),
+    "blue": ("blue", ""),
+    "red-app": ("red", "app"),
+    "red-boot": ("red", "boot"),
+}
 
 # sha256 of meta-rauc-raspberrypi's boot.cmd.in that our copy is based on
 # (meta-rauc-community 8ee9327). When a pin bump changes it, carry the
@@ -176,14 +184,17 @@ def check_kernel_cve_status(tinfoil, cfg):
 
 
 def check_variant(tinfoil, image, app):
-    """The variant of the kas overlay (#23), as EXPECT_COLOUR/EXPECT_RED_MODE name it."""
-    colour = os.environ.get("EXPECT_COLOUR", "green")
-    mode = os.environ.get("EXPECT_RED_MODE", "app")
-    brk = mode if colour == "red" else ""
-    print(f"\nVariant {colour}" + (f" (failure mode {mode})" if brk else ""))
+    """The variant of the kas overlay (#23, #52), as EXPECT_VARIANT names it."""
+    variant = os.environ.get("EXPECT_VARIANT", "green")
+    if variant not in VARIANTS:
+        sys.exit(f"EXPECT_VARIANT is '{variant}', not one of {', '.join(VARIANTS)}")
+    colour, brk = VARIANTS[variant]
+    print(f"\nVariant {variant}" + (f" (colour {colour}, failure mode {brk})" if brk else ""))
 
     check(app.getVar("DEMO_OTA_COLOUR") == colour,
           f"demo-ota-app: colour is {colour} ({app.getVar('DEMO_OTA_COLOUR')})")
+    check((image.getVar("DEMO_OTA_RED_MODE") or "") == brk,
+          f"red mode: '{brk or 'none'}' ({image.getVar('DEMO_OTA_RED_MODE') or 'none'})")
     check(image.getVar("DEMO_OTA_BREAK") == brk,
           f"what is broken: '{brk or 'nothing'}' ({image.getVar('DEMO_OTA_BREAK') or 'nothing'})")
 

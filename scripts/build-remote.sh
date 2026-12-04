@@ -9,9 +9,9 @@
 # Environment:
 #   BUILD_COMMIT          full SHA to build; must be on GitHub (default: HEAD)
 #   BUILD_BRANCH          branch name for the build-info file (default: current)
-#   BUILD_VARIANTS        image variants to build, in this order (#23; default
-#                         "green blue red", make build-remote: VARIANTS)
-#   RED_MODE              how the red image is broken: app or boot (default app)
+#   BUILD_VARIANTS        image variants to build, in this order (#23, #52;
+#                         default "green blue red-app red-boot", make
+#                         build-remote: VARIANTS)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (repository variable)
 #   AWS_REGION            default eu-north-1
 #   GITHUB_STEP_SUMMARY   if set (in Actions), the job summary is written there,
@@ -39,12 +39,11 @@ branch=${BUILD_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}
 run_url=""
 [[ -n ${GITHUB_RUN_ID:-} ]] && run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "BUILD_COMMIT must be a full commit SHA, not '$commit'." >&2; exit 2; }
-read -ra variant_list <<<"${BUILD_VARIANTS:-green blue red}"
+read -ra variant_list <<<"${BUILD_VARIANTS:-green blue red-app red-boot}"
 variants="${variant_list[*]}" # one space between names
-red_mode=${RED_MODE:-app}
-[[ $variants =~ ^(green|blue|red)( (green|blue|red))*$ ]] \
-  || { echo "BUILD_VARIANTS must name green, blue or red, not '$variants'." >&2; exit 2; }
-[[ $red_mode =~ ^(app|boot)$ ]] || { echo "RED_MODE must be app or boot, not '$red_mode'." >&2; exit 2; }
+v='(green|blue|red-app|red-boot)'
+[[ $variants =~ ^$v( $v)*$ ]] \
+  || { echo "BUILD_VARIANTS must name green, blue, red-app or red-boot, not '$variants'." >&2; exit 2; }
 stamp=$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind")
 
 # Allowed by the build roles (bootstrap: build_instance_types), cheapest
@@ -60,21 +59,21 @@ summary() { [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && cat >>"$GITHUB_STEP_SUMMARY" ||
 # --- Launch -----------------------------------------------------------------
 # The build roles require Project and BuildKind in the request; the
 # launcher reads BuildCommit, build-host.sh BuildStamp, BuildBranch, BuildRun,
-# BuildVariants and BuildRedMode
+# and BuildVariants
 tag_spec=$(jq -nc --arg kind "$kind" --arg name "$template" --arg commit "$commit" \
   --arg stamp "$stamp" --arg branch "$branch" --arg run "$run_url" \
-  --arg variants "$variants" --arg red_mode "$red_mode" \
+  --arg variants "$variants" \
   '[{ResourceType: "instance", Tags: ([
       {Key: "Project", Value: "demoOTA"}, {Key: "BuildKind", Value: $kind},
       {Key: "Name", Value: $name}, {Key: "BuildCommit", Value: $commit},
       {Key: "BuildStamp", Value: $stamp},
       {Key: "BuildBranch", Value: $branch}, {Key: "BuildRun", Value: $run},
-      {Key: "BuildVariants", Value: $variants}, {Key: "BuildRedMode", Value: $red_mode}
+      {Key: "BuildVariants", Value: $variants}
     ] | map(select(.Value != "")))}]')
 
 instance=""
 for type in "${instance_types[@]}"; do
-  echo "Starting a $kind builder ($type, on-demand) for $commit, variants $variants (red: $red_mode) ..."
+  echo "Starting a $kind builder ($type, on-demand) for $commit, variants $variants ..."
   if out=$(ec2 run-instances --launch-template "LaunchTemplateName=$template" \
       --instance-type "$type" --tag-specifications "$tag_spec" \
       --query 'Instances[0].InstanceId' --output text 2>&1); then
@@ -166,7 +165,6 @@ summary <<EOF
 |---|---|
 | Build kind | \`$kind\` |
 | Versions | $versions |
-| Red failure mode | \`$red_mode\` |
 | Commit | \`$commit\` (\`$branch\`) |
 | Outputs | \`$outputs\` |
 | Log | \`s3://$bucket/$run_key/build.log\` |
@@ -182,17 +180,17 @@ EOF
 # image's list runs to thousands of CVEs (the kernel's).
 CVE_SUMMARY_MAX=20
 if [[ $rc == 0 ]]; then
-  for colour in "${variant_list[@]}"; do
-    dir="$prefix/$stamp/$colour"
-    report="$dir/$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind" "$colour-cve").json"
-    full="$dir/$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind" "$colour-cve-summary").md"
+  for variant in "${variant_list[@]}"; do
+    dir="$prefix/$stamp/$variant"
+    report="$dir/$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind" "$variant-cve").json"
+    full="$dir/$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind" "$variant-cve-summary").md"
     if s3api get-object --bucket "$bucket" --key "$report" "$chunk" >/dev/null 2>&1 &&
       python3 "$(dirname "$0")/cve-summary.py" --max-cves "$CVE_SUMMARY_MAX" --full "s3://$bucket/$full" \
-        "$chunk" "CVE report: $colour ($(jq -r --arg c "$colour" '.versions[$c] // empty' "$status"))" >"$chunk.md"; then
-      echo "CVE summary of $colour: s3://$bucket/$full"
+        "$chunk" "CVE report: $variant ($(jq -r --arg v "$variant" '.versions[$v] // empty' "$status"))" >"$chunk.md"; then
+      echo "CVE summary of $variant: s3://$bucket/$full"
       summary <"$chunk.md"
     else
-      echo "::warning::No CVE report of $colour at s3://$bucket/$report"
+      echo "::warning::No CVE report of $variant at s3://$bucket/$report"
     fi
   done
   rm -f "$chunk.md"
