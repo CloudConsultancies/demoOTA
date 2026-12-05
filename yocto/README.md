@@ -119,6 +119,36 @@ meta-rauc-community has a release branch for it.
 To change a branch (for example to the next LTS), edit `branch:` in
 `kas/demo-ota.yml` and run the same steps.
 
+### Kernel
+
+The kernel is `linux-raspberrypi` of meta-raspberrypi, on the **6.12 line**
+(Raspberry Pi's `rpi-6.12.y` branch; 6.12.93 at the current pin), set in
+one place: `PREFERRED_VERSION_linux-raspberrypi = "6.12.%"` in
+[`demo-ota.conf`](meta-demo-ota/conf/distro/demo-ota.conf) (#58).
+meta-raspberrypi's scarthgap default is 6.6 (6.6.63, from December 2024),
+and `rpi-6.6.y` is no longer maintained, so most kernel CVEs stay open on
+it ([Kernel CVEs](#kernel-cves)). The exact version and commit come from the
+layer's recipe (`linux-raspberrypi_6.12.bb`); we don't pin a kernel commit
+of our own.
+
+- **Newer 6.12 release:** bump the meta-raspberrypi pin
+  ([Bumping the pins](#bumping-the-pins)); the kernel moves with it.
+- **Another kernel line:** change `PREFERRED_VERSION_linux-raspberrypi` to a
+  line the layer has a recipe for
+  (`recipes-kernel/linux/linux-raspberrypi_<line>.bb`).
+  Then `make image-check` (checks that the kernel matches the distro and
+  still gets meta-rauc-raspberrypi's RAUC kernel config `rauc.cfg`), `make
+  kernel-cve-status`, a branch build and a test on the Pi: boot from the
+  SD card slot and from USB, Wi-Fi, web app, an update to blue, red's
+  rollback.
+
+A new kernel line needs **a reflash of devices**, not only an update: a RAUC
+bundle carries the rootfs (with the kernel in `/boot`), but the firmware
+loads the device tree and its overlays from the boot partition, which
+updates don't change. A device flashed before the bump would boot the new
+kernel with the old device trees. Flash the new green
+([Flashing green](#flashing-green)) and update from there.
+
 ## What comes from meta-rauc-raspberrypi and what we override
 
 meta-rauc-raspberrypi is an example layer ("does not care about
@@ -358,22 +388,25 @@ from the kernel's own records (#56)
   generated for our kernel version from the kernel's own CVE records
   ([vulns.git](https://git.kernel.org/pub/scm/linux/security/vulns.git),
   `cve/published/`) with poky's `generate-cve-exclusions.py` (the script
-  that writes linux-yocto's `cve-exclusion_6.6.inc`). A CVE fixed in a
-  mainline release at or below ours gets `fixed-version`, one fixed in a
-  6.6 stable release at or below ours `cpe-stable-backport`: both count as
-  `Patched` in the report. A CVE fixed only in a later release gets no
-  status and stays `Unpatched`. Its header names the kernel version, the
-  vulns.git commit and its date; the builder copies them into each
-  build-info file (`kernel_cve_status`).
+  that writes linux-yocto's `cve-exclusion_<version>.inc`). A CVE fixed in
+  a mainline release at or below ours gets `fixed-version`, one fixed in a
+  stable release of our line (6.12.y) at or below ours
+  `cpe-stable-backport`: both count as `Patched` in the report. A CVE
+  fixed only in a later release gets no status and stays `Unpatched`. Its
+  header names the kernel version, the vulns.git commit and its date; the
+  builder copies them into each build-info file (`kernel_cve_status`).
 - poky's `cve-exclusion.inc`: hand-written statuses that don't depend on
   the version (CVEs specific to RHEL, Android, ...; disputed ones),
   `Ignored` in the report.
 
-With 6.6.63 this barely lowers the count (green: 4277 unpatched kernel
+With 6.6.63 this barely lowered the count (green: 4277 unpatched kernel
 CVEs before, 4165 after): the NVD's ranges already left out most CVEs fixed
-up to 6.6.63, and 3961 of the open ones are fixed only in later 6.6 stable
+up to 6.6.63, and 3961 of the open ones were fixed only in later 6.6 stable
 releases (6.6.63 is from December 2024). The status makes the count
-trustworthy; lowering it needs a newer kernel (#58).
+trustworthy; the move to 6.12.93 ([Kernel](#kernel), #58) lowered it to
+**1071** unpatched kernel CVEs for green (83 critical, 489 high; on 6.6.63:
+254 critical, 1903 high), with 14170 kernel CVEs with a patched status, up
+from 11268 (branch build of 2026-12-05).
 
 This is version-based only: it doesn't know which drivers the Pi 4 kernel
 builds, so CVEs in code we don't compile still count as unpatched, and the
