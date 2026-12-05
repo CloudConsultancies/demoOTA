@@ -29,6 +29,9 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   recipe includes poky's cve-exclusion.inc and our generated
   linux-raspberrypi-cve-status.inc, and that file was generated for the
   kernel's LINUX_VERSION (after a kernel bump: make kernel-cve-status)
+- the kernel line (#58): LINUX_VERSION fits the distro's
+  PREFERRED_VERSION_linux-raspberrypi, and meta-rauc-raspberrypi's kernel
+  config for RAUC (rauc.cfg: dm-verity, squashfs, ...) is in its SRC_URI
 - that the reference layer's update-bundle (and its development-1 key) is
   masked
 - that the layer holds no certificate or key except the CA certificate
@@ -181,6 +184,18 @@ def check_kernel_cve_status(tinfoil, cfg):
           "if not, run make kernel-cve-status and commit the file")
     statuses = kernel.getVarFlags("CVE_STATUS") or {}
     check(len(statuses) > 1000, f"linux-raspberrypi has CVE statuses ({len(statuses)})")
+
+
+def check_kernel(tinfoil, cfg):
+    """The kernel line the distro asks for (#58), with the RAUC kernel config."""
+    kernel = tinfoil.parse_recipe("linux-raspberrypi")
+    wanted = cfg.getVar("PREFERRED_VERSION_linux-raspberrypi") or ""
+    version = kernel.getVar("LINUX_VERSION") or ""
+    check(bool(wanted) and re.fullmatch(re.escape(wanted).replace("%", ".*"), version) is not None,
+          f"linux-raspberrypi {version} is the version the distro asks for ({wanted})")
+    sources = (kernel.getVar("SRC_URI") or "").split()
+    check("file://rauc.cfg" in sources,
+          "linux-raspberrypi has meta-rauc-raspberrypi's RAUC kernel config (file://rauc.cfg)")
 
 
 def check_variant(tinfoil, image, app):
@@ -347,6 +362,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
           "25-wlan0.network brings up wlan0 by DHCP")
 
     check_boot_disk(tinfoil, install)
+    check_kernel(tinfoil, cfg)
     check_kernel_cve_status(tinfoil, cfg)
     check_variant(tinfoil, image, app)
 
