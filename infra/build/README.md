@@ -82,13 +82,11 @@ targets only:
 |---|---|---|
 | push to `main` touching `yocto/`, `app/`, `scripts/build-host.sh`, `scripts/bundle.sh` or the workflow; run by hand on `main` | main | `demo-ota-build` |
 | run by hand on an `issue/*` branch: `gh workflow run build.yml --ref issue/N-...` | branch | `demo-ota-build-branch` |
-
-Every build makes the three image variants green, blue and red
-([yocto/README.md](../../yocto/README.md#image-variants)). Runs by hand
-have an input `red_mode` (`app` or `boot`, default `app`: how red is
-broken), e.g. `gh workflow run build.yml --ref main -f red_mode=boot`;
-pushes use `app`.
 | any other ref | none: `make build-kind` fails before AWS is touched | - |
+
+Every build makes the four image variants green, blue, red-app and
+red-boot ([yocto/README.md](../../yocto/README.md#image-variants)); the
+workflow has no inputs.
 
 Pull requests start no builds. To build an issue's Yocto changes before
 the merge, run the workflow on its branch (pushed first).
@@ -127,8 +125,8 @@ and a newer one replaces it.
    on-demand builder from the kind's launch template, with the tags
    `BuildCommit`, `BuildStamp` (the output folder name, see
    [What ends up in S3](#what-ends-up-in-s3)), `BuildBranch`, `BuildRun`
-   (the workflow run URL), `BuildVariants` (`VARIANTS`, default
-   `green blue red`) and `BuildRedMode` (`RED_MODE`, `app` or `boot`).
+   (the workflow run URL) and `BuildVariants` (`VARIANTS`, default
+   `green blue red-app red-boot`).
    When on-demand capacity for a type is short
    (`InsufficientInstanceCapacity`) it tries the next one, cheapest
    first: c6i, then c7i, then c7a.4xlarge.
@@ -144,15 +142,15 @@ and a newer one replaces it.
       hash equivalence DB) from the cache bucket into `/work`;
    5. creates a throwaway, self-signed bundle signing key in
       `/work/build/throwaway-signing/` (new for every build, never
-      uploaded), then runs `make image VARIANT=<colour>` for each image
+      uploaded), then runs `make image VARIANT=<variant>` for each image
       variant in the `BuildVariants` tag (`make build-remote VARIANTS=...`,
-      default green, blue, red; red broken as the `BuildRedMode` tag says,
-      see [yocto/README.md](../../yocto/README.md#image-variants)), as the
+      default green, blue, red-app, red-boot; see
+      [yocto/README.md](../../yocto/README.md#image-variants)), as the
       unprivileged user `builder` (bitbake refuses root), with the
       variant's version in `DEMO_OTA_VERSION`. kas builds `demo-ota-image`
       and the bundle `demo-ota-bundle`, which is signed with the throwaway
       key. The variants use the same build directory, so they share the
-      sstate: after the first one, only what depends on the colour and
+      sstate: after the first one, only what depends on the variant and
       version is built again. Each build also writes the image's SBOM
       (`create-spdx`) and CVE report (`cve-check`, against the NVD
       database in `downloads/CVE_CHECK/`, updated at most once a day; the
@@ -167,19 +165,19 @@ and a newer one replaces it.
    7. checks each variant's image: `/etc/rauc/ca.cert.pem` in the ext4
       rootfs is the committed CA certificate, os-release has the variant's
       version (see [Version](#version)), and `/etc/demo-ota/image` its
-      version, colour and the commit. Red is broken the way `BuildRedMode`
-      says (mode `boot`: `/sbin/init` is the script that exits; mode `app`:
-      the drop-in that fails the web app is there), and the others are not.
+      version, colour and the commit. Each red is broken its way
+      (red-boot: `/sbin/init` is the script that exits; red-app: the
+      drop-in that fails the web app is there), and the others are not.
       The rootfs holds no Wi-Fi credentials: nothing in `/data`, no `ssid=`
       or `psk=` in `/etc`;
    8. writes a build-info file per variant and uploads the outputs under
       their published names, in a folder per variant; the bundles go under
-      `<colour>/unsigned/`, green's SD card image without Wi-Fi under
+      `<variant>/unsigned/`, green's SD card image without Wi-Fi under
       `green/no-wifi/`.
 6. Meanwhile `build-remote` prints the build log into the workflow log as
    the builder uploads it (about every minute). When the instance has
    terminated, it reads `status.json`, writes the job summary (kind,
-   version of each variant, red failure mode, S3 location, step times,
+   version of each variant, S3 location, step times,
    then a short CVE summary of each variant: counts by severity and recipe,
    the 20 highest-scored unpatched CVEs, where the full summary is; GitHub
    drops a job summary over 1 MB) and exits with the build's exit code.
@@ -198,7 +196,7 @@ and a newer one replaces it.
    has already failed the run if the Wi-Fi secrets are missing.
 10. **Main builds only:** the job `sign` (environment `release`, no AWS)
    re-signs the bundles with the release key, and the job `publish` (role
-   `demo-ota-build`) uploads each to `builds/<stamp>/<colour>/` and adds it
+   `demo-ota-build`) uploads each to `builds/<stamp>/<variant>/` and adds it
    to that variant's build-info file. See [docs/signing.md](../../docs/signing.md#how-ci-signs).
 
 If the builder disappears without a `status.json` (the time limit, a
@@ -207,10 +205,10 @@ reason and the console output. Re-run the workflow.
 
 ### Version
 
-`<YYYY.MM.DD>+<short sha>.<colour>` for main builds and
-`<YYYY.MM.DD>+<short sha>.<colour>.branch` for branch builds (UTC date of
-the build), e.g. `2026.12.03+e36c315.blue`. The variants of one build differ
-only in the colour. It goes through kas `env:` into `DISTRO_VERSION`, so it shows up
+`<YYYY.MM.DD>+<short sha>.<variant>` for main builds and
+`<YYYY.MM.DD>+<short sha>.<variant>.branch` for branch builds (UTC date of
+the build), e.g. `2026.12.03+e36c315.blue` or `2026.12.03+e36c315.red-boot`.
+The variants of one build differ only in this suffix. It goes through kas `env:` into `DISTRO_VERSION`, so it shows up
 in `/etc/os-release` as:
 
 - `VERSION="<version> (scarthgap)"`: Poky adds the distro codename;
@@ -222,7 +220,8 @@ The image check requires both.
 ### What ends up in S3
 
 Under `s3://demo-ota-artifacts-<account ID>/<builds|branches>/<stamp>/`,
-in a folder per image variant: `green/`, `blue/`, `red/`.
+in a folder per image variant: `green/`, `blue/`, `red-app/`, `red-boot/`
+(builds made before #52: `red/`).
 
 The **stamp** is the commit's committer date in UTC and its short SHA,
 plus `-branch` for branch builds, for example `2026-12-01_1432Z_e36c315`.
@@ -232,24 +231,24 @@ commit, so every job works out the same names on its own:
 `make build-stamp BUILD_KIND=<kind>` prints the stamp of `BUILD_COMMIT`
 (default `HEAD`).
 
-Every file is named `demo-ota-rpi4-<colour>-<what>_<stamp>.<ext>`. A file
+Every file is named `demo-ota-rpi4-<variant>-<what>_<stamp>.<ext>`. A file
 passed on alone still says what it is, which variant and which build it
 comes from. Yocto's own deploy name of each file is kept in the build-info
 file.
 
-| Object (in `<colour>/`) | Content |
+| Object (in `<variant>/`) | Content |
 |---|---|
 | `green/demo-ota-rpi4-green-sdcard_<stamp>.wic.xz`, `.wic.bmap` | **green only:** SD card image with the fleet's Wi-Fi in its data partition, and its block map (same base name, so `bmaptool` finds the map); written by the build job ([docs/wifi.md](../../docs/wifi.md)). Flashing: [yocto/README.md](../../yocto/README.md#flashing-green) |
 | `green/no-wifi/demo-ota-rpi4-green-sdcard-NO-WIFI_<stamp>.wic.xz`, `.wic.bmap` | the builder's card without Wi-Fi; the build job deletes it once the card above is up (the bucket keeps it as an older version) |
-| `demo-ota-rpi4-<colour>-rootfs_<stamp>.ext4` | rootfs slot image, input of the RAUC bundle |
-| `unsigned/demo-ota-rpi4-<colour>-bundle-UNSIGNED_<stamp>.raucb` | RAUC bundle signed with the build's throwaway key: no device installs it |
-| `demo-ota-rpi4-<colour>-bundle_<stamp>.raucb` | **main builds only:** the same bundle signed with the release key (job `publish`) |
-| `demo-ota-rpi4-<colour>-sbom_<stamp>.spdx.tar.zst` | SBOM of the image: SPDX 2.2 documents of the image, its packages and their recipes (Yocto `create-spdx`) |
-| `demo-ota-rpi4-<colour>-cve_<stamp>.json` | CVE report of the image: every recipe in it with its CVEs from the NVD and their status (patched, unpatched, ignored), CVSS scores (Yocto `cve-check`) |
-| `demo-ota-rpi4-<colour>-cve-summary_<stamp>.md` | summary of the CVE report: unpatched CVEs by severity, recipes without an NVD record, unpatched CVEs per recipe, the list of all unpatched CVEs ([scripts/cve-summary.py](../../scripts/cve-summary.py)); a short version (the 20 highest-scored) is in the job summary of the Build workflow |
-| `demo-ota-rpi4-<colour>-rootfs_<stamp>.manifest` and the other `rootfs.*` files of the deploy directory | package list, test data |
-| `demo-ota-rpi4-<colour>-build-info_<stamp>.json` | commit, branch, build kind, the variant's version and colour, red's failure mode (`red_mode`, red only), the variants of the run, stamp, output folder, build time, workflow run, builder, the data the kernel's CVE status is based on (`kernel_cve_status`: kernel version, vulns.git commit and date, [yocto/README.md](../../yocto/README.md#kernel-cves)), and for every output of the variant its SHA-256 and Yocto deploy name. For green, the build job replaces the card without Wi-Fi by the card with it and adds `sdcard_wifi` (config path, country, time, workflow run; no credentials). The job `publish` adds the signed bundle's hash and `signed_bundle` (signer, time, workflow run). The bucket keeps the earlier versions as older versions |
-| `runs/<instance ID>/build.log`, `status.json` (in `<stamp>/`) | log and result of each run (exit code, failed step, version of each variant, red's failure mode, seconds per step) |
+| `demo-ota-rpi4-<variant>-rootfs_<stamp>.ext4` | rootfs slot image, input of the RAUC bundle |
+| `unsigned/demo-ota-rpi4-<variant>-bundle-UNSIGNED_<stamp>.raucb` | RAUC bundle signed with the build's throwaway key: no device installs it |
+| `demo-ota-rpi4-<variant>-bundle_<stamp>.raucb` | **main builds only:** the same bundle signed with the release key (job `publish`) |
+| `demo-ota-rpi4-<variant>-sbom_<stamp>.spdx.tar.zst` | SBOM of the image: SPDX 2.2 documents of the image, its packages and their recipes (Yocto `create-spdx`) |
+| `demo-ota-rpi4-<variant>-cve_<stamp>.json` | CVE report of the image: every recipe in it with its CVEs from the NVD and their status (patched, unpatched, ignored), CVSS scores (Yocto `cve-check`) |
+| `demo-ota-rpi4-<variant>-cve-summary_<stamp>.md` | summary of the CVE report: unpatched CVEs by severity, recipes without an NVD record, unpatched CVEs per recipe, the list of all unpatched CVEs ([scripts/cve-summary.py](../../scripts/cve-summary.py)); a short version (the 20 highest-scored) is in the job summary of the Build workflow |
+| `demo-ota-rpi4-<variant>-rootfs_<stamp>.manifest` and the other `rootfs.*` files of the deploy directory | package list, test data |
+| `demo-ota-rpi4-<variant>-build-info_<stamp>.json` | commit, branch, build kind, the variant (`variant`), its version and colour (`red` for both reds), the failure mode (`red_mode`: `app` or `boot`, reds only), the variants of the run, stamp, output folder, build time, workflow run, builder, the data the kernel's CVE status is based on (`kernel_cve_status`: kernel version, vulns.git commit and date, [yocto/README.md](../../yocto/README.md#kernel-cves)), and for every output of the variant its SHA-256 and Yocto deploy name. For green, the build job replaces the card without Wi-Fi by the card with it and adds `sdcard_wifi` (config path, country, time, workflow run; no credentials). The job `publish` adds the signed bundle's hash and `signed_bundle` (signer, time, workflow run). The bucket keeps the earlier versions as older versions |
+| `runs/<instance ID>/build.log`, `status.json` (in `<stamp>/`) | log and result of each run (exit code, failed step, version of each variant, seconds per step) |
 
 The outputs of a later build of the same commit replace those of an
 earlier one (the bucket keeps old versions for 7 days); each run keeps its
@@ -279,9 +278,9 @@ so CI can't widen them. Each role may:
 - read and list its own prefix in the artifacts bucket (`builds/` or
   `branches/`), to fetch the log and outputs;
 - **`demo-ota-build` only:** write
-  `builds/*/<colour>/demo-ota-rpi4-<colour>-bundle_*.raucb` and
-  `builds/*/<colour>/demo-ota-rpi4-<colour>-build-info_*.json` for green,
-  blue and red, to publish the bundles signed with the release key. The
+  `builds/*/<variant>/demo-ota-rpi4-<variant>-bundle_*.raucb` and
+  `builds/*/<variant>/demo-ota-rpi4-<variant>-build-info_*.json` for green,
+  blue, red-app and red-boot, to publish the bundles signed with the release key. The
   throwaway-signed `...-bundle-UNSIGNED_*` doesn't match;
 - write `<prefix>/*/green/demo-ota-rpi4-green-sdcard_*.wic.xz`, `.wic.bmap`
   and `<prefix>/*/green/demo-ota-rpi4-green-build-info_*.json`, to publish

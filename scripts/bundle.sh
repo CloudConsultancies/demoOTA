@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The RAUC bundles of a build, one per image variant (green, blue, red;
-# #23), from the builder's throwaway signature to the bundles signed with
-# the release key (see docs/signing.md, "How CI signs").
+# The RAUC bundles of a build, one per image variant (green, blue, red-app,
+# red-boot; #23, #52), from the builder's throwaway signature to the
+# bundles signed with the release key (see docs/signing.md, "How CI signs").
 # Run by the Build workflow through make; each command runs in its own job
 # and handles every variant in VARIANTS:
 #
@@ -15,22 +15,23 @@
 #   bundle.sh verify-signed       the signed bundles chain to the CA and match
 #                                 their builds (no secrets, no AWS)
 #   bundle.sh upload              verify-signed, then upload each signed bundle
-#                                 to builds/<stamp>/<colour>/ and add it to that
+#                                 to builds/<stamp>/<variant>/ and add it to that
 #                                 variant's build-info file (role
 #                                 demo-ota-build, main builds only)
 #
 # Files, under BUNDLE_DIR (default build/bundle), with the names they have
 # in S3 under <builds|branches>/<stamp>/ (scripts/build-stamp.sh, #41):
-#   <colour>/unsigned/demo-ota-rpi4-<colour>-bundle-UNSIGNED_<stamp>.raucb  throwaway-signed (builder)
-#   <colour>/signed/demo-ota-rpi4-<colour>-bundle_<stamp>.raucb             signed with the release key
-#                                                         (in S3: <colour>/ without signed/)
-#   <colour>/demo-ota-rpi4-<colour>-build-info_<stamp>.json                 build-info file (builder)
+#   <variant>/unsigned/demo-ota-rpi4-<variant>-bundle-UNSIGNED_<stamp>.raucb  throwaway-signed (builder)
+#   <variant>/signed/demo-ota-rpi4-<variant>-bundle_<stamp>.raucb             signed with the release key
+#                                                         (in S3: <variant>/ without signed/)
+#   <variant>/demo-ota-rpi4-<variant>-build-info_<stamp>.json                 build-info file (builder)
 #
 # Environment:
 #   BUILD_COMMIT          full SHA of the build (default: HEAD)
 #   BUILD_KIND            main|branch, for the names (default: main; fetch
 #                         takes it as its argument)
-#   VARIANTS              the image variants of the build (default: green blue red)
+#   VARIANTS              the image variants of the build (default: green blue
+#                         red-app red-boot)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (fetch, upload)
 #   AWS_REGION            default eu-north-1
 #   RAUC_SIGNING_KEY / RAUC_SIGNING_CERT   PEM contents (sign; CI: secrets of
@@ -65,25 +66,25 @@ case $KIND in
 esac
 COMMIT=$(commit)
 STAMP=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND")
-read -ra VARIANT_LIST <<<"${VARIANTS:-green blue red}"
+read -ra VARIANT_LIST <<<"${VARIANTS:-green blue red-app red-boot}"
 for c in "${VARIANT_LIST[@]}"; do
-  [[ $c =~ ^(green|blue|red)$ ]] || die "unknown variant '$c' in VARIANTS (green, blue, red)"
+  [[ $c =~ ^(green|blue|red-app|red-boot)$ ]] || die "unknown variant '$c' in VARIANTS (green, blue, red-app, red-boot)"
 done
 ((${#VARIANT_LIST[@]} > 0)) || die "VARIANTS names no variant"
 
 # The names of one variant's files, from the commit, the build kind and
-# the colour. The *_NAME values are relative to the variant's folder.
-names() { # names <colour>
+# the variant. The *_NAME values are relative to the variant's folder.
+names() { # names <variant>
   local stamp=("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND")
-  COLOUR=$1
-  OUT_PREFIX=$PREFIX/$STAMP/$COLOUR
-  UNSIGNED_NAME=unsigned/$("${stamp[@]}" "$COLOUR-bundle-UNSIGNED").raucb
-  SIGNED_NAME=$("${stamp[@]}" "$COLOUR-bundle").raucb
-  INFO_NAME=$("${stamp[@]}" "$COLOUR-build-info").json
-  UNSIGNED="$DIR/$COLOUR/$UNSIGNED_NAME"
-  SIGNED="$DIR/$COLOUR/signed/$SIGNED_NAME"
-  INFO="$DIR/$COLOUR/$INFO_NAME"
-  echo "--- $COLOUR"
+  VARIANT=$1
+  OUT_PREFIX=$PREFIX/$STAMP/$VARIANT
+  UNSIGNED_NAME=unsigned/$("${stamp[@]}" "$VARIANT-bundle-UNSIGNED").raucb
+  SIGNED_NAME=$("${stamp[@]}" "$VARIANT-bundle").raucb
+  INFO_NAME=$("${stamp[@]}" "$VARIANT-build-info").json
+  UNSIGNED="$DIR/$VARIANT/$UNSIGNED_NAME"
+  SIGNED="$DIR/$VARIANT/signed/$SIGNED_NAME"
+  INFO="$DIR/$VARIANT/$INFO_NAME"
+  echo "--- $VARIANT"
 }
 
 # Temporary files, removed on exit. In CI the signing key exists only here.
@@ -122,11 +123,19 @@ manifest() { # manifest <bundle>
 }
 
 # The bundle carries the devices' compatible string and its variant's
-# version, and the build-info file is the one of this variant
+# version, and the build-info file is the one of this variant: its
+# variant, colour, red mode (red-app: app, red-boot: boot, others: none)
+# and a version that ends in .<variant>[.branch] (#52)
 check_manifest() { # check_manifest <bundle>
-  local want got
+  local want got colour=${VARIANT%%-*} mode="" suffix=".$VARIANT"
+  [[ $VARIANT == red-* ]] && mode=${VARIANT#red-}
+  [[ $KIND == branch ]] && suffix+=".branch"
   [[ -f $INFO ]] || die "no $INFO: run fetch first"
-  [[ $(jq -r .colour "$INFO") == "$COLOUR" ]] || die "$INFO is not the build-info file of variant $COLOUR"
+  got=$(jq -c '{variant, colour, red_mode}' "$INFO")
+  want=$(jq -nc --arg v "$VARIANT" --arg c "$colour" --arg m "$mode" \
+    '{variant: $v, colour: $c, red_mode: (if $m == "" then null else $m end)}')
+  [[ $got == "$want" ]] || die "$INFO is not the build-info file of variant $VARIANT: $got, not $want"
+  [[ $(jq -r .version "$INFO") == *"$suffix" ]] || die "version $(jq -r .version "$INFO") in $INFO does not end in $suffix"
   want=$(jq -c --arg c "$COMPATIBLE" '{compatible: $c, version}' "$INFO")
   got=$(manifest "$1")
   [[ $got == "$want" ]] || die "bundle manifest $got does not match the build $want"
@@ -142,7 +151,7 @@ fetch() {
   local bucket region=${AWS_REGION:-eu-north-1} out want got
   bucket=${AWS_ARTIFACTS_BUCKET:?Set AWS_ARTIFACTS_BUCKET (the artifacts bucket)}
   out="s3://$bucket/$OUT_PREFIX"
-  mkdir -p "$DIR/$COLOUR/unsigned"
+  mkdir -p "$DIR/$VARIANT/unsigned"
   aws s3 cp --region "$region" --only-show-errors "$out/$UNSIGNED_NAME" "$UNSIGNED"
   aws s3 cp --region "$region" --only-show-errors "$out/$INFO_NAME" "$INFO"
   [[ $(jq -r .commit "$INFO") == "$COMMIT" ]] || die "$INFO_NAME is not the one of $COMMIT"
@@ -188,7 +197,7 @@ signing_key() {
 sign() {
   need_rauc
   [[ -f $UNSIGNED ]] || die "no bundle at $UNSIGNED: run fetch first"
-  mkdir -p "$DIR/$COLOUR/signed"
+  mkdir -p "$DIR/$VARIANT/signed"
   rm -f -- "$SIGNED"
   # --no-verify: the throwaway signature chains to nothing. With
   # --signing-keyring, rauc checks the new signature against the CA before
