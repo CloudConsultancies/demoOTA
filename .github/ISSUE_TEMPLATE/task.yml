@@ -1,6 +1,7 @@
 name: Task / improvement
 description: A change to implement (feature, infrastructure, hardening, cleanup)
 labels: [enhancement]
+type: Task
 body:
   - type: textarea
     id: goal

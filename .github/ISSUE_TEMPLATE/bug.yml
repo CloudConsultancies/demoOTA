@@ -1,6 +1,7 @@
 name: Bug
 description: Something in the device, update server, pipelines or a scenario does not work
 labels: [bug]
+type: Bug
 body:
   - type: textarea
     id: what
