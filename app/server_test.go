@@ -14,6 +14,7 @@ func testServer() *server {
 		image:      ImageInfo{Colour: "blue", Version: "2026.12.02+abc1234", Commit: "abc1234"},
 		slot:       Slot{Bootname: "B", Name: "rootfs.1"},
 		uptimePath: "testdata/uptime",
+		diag:       testDiagPaths(),
 	}
 }
 
@@ -69,6 +70,9 @@ func TestPage(t *testing.T) {
 		"2026.12.02&#43;abc1234", // html/template escapes the +
 		"B (rootfs.1)",
 		"1h2m3s", // 3723 s
+		"sda (usb, 32.0 GB)",
+		"order B A, A 3, B 3",
+		`href="/diag"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page does not contain %q", want)
@@ -93,5 +97,20 @@ func TestRoutes(t *testing.T) {
 	}
 	if rec := get(t, s, "POST", "/status"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST /status: status code %d, want 405", rec.Code)
+	}
+}
+
+// The page shows "unknown" where the diagnostics could not be read, and
+// still answers.
+func TestPageWithoutDiag(t *testing.T) {
+	s := testServer()
+	s.diag = diagPaths{cmdline: "testdata/missing", mountinfo: "testdata/missing",
+		sysBlock: "testdata/missing", ubootEnv: "testdata/missing", raucStatus: "testdata/missing"}
+	rec := get(t, s, "GET", "/")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status code %d", rec.Code)
+	}
+	if n := strings.Count(rec.Body.String(), "<td>unknown</td>"); n != 2 {
+		t.Errorf("%d rows unknown, want 2", n)
 	}
 }

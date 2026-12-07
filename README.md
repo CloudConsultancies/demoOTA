@@ -89,8 +89,9 @@ any of the fleet backends below.
 - **Demo web app:** a small Go service started by systemd on port 80. Its page, in the
   image colour, shows the colour, version, git commit, active RAUC slot and uptime;
   `/status` returns the same values as JSON (for the health check and the fleet). The
-  values come from the image itself, so a slot shows what it holds. See
-  [app/README.md](app/README.md).
+  values come from the image itself, so a slot shows what it holds. `/diag` shows the
+  boot disk, mounts, boot counters and RAUC's slot status, read-only: the image has no
+  login. See [app/README.md](app/README.md).
 
 ### Bundle signing
 

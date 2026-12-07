@@ -339,8 +339,11 @@ The package holds:
   COMMIT=<DEMO_OTA_COMMIT>     full SHA, or unknown
   ```
 
-The app reads its values only from this file, never from the data
-partition, so a slot shows the image it holds. The builder checks the file
+The app reads the image's values only from this file, never from the data
+partition, so a slot shows the image it holds. Its read-only diagnostics
+(`/diag`: boot disk, mounts, boot counters, RAUC's slot status) read
+`/proc`, `/sys`, `/boot/uboot.env` and `/data/central.raucs`
+([app/README.md](../app/README.md#diagnostics)). The builder checks the file
 in the built rootfs (version, commit, colour) next to `/etc/os-release`.
 
 ## Licenses

@@ -105,6 +105,28 @@ Limits:
    links, never a name such as `mmcblk0` or `sda`. Labels or UUIDs would be
    the same on a second demoOTA disk.
 
+### Boot counting and marking a slot good
+
+Each slot has 3 tries. On every boot, U-Boot takes the first slot in
+`BOOT_ORDER` that has tries left, counts its tries down by one and writes
+the counters to `uboot.env` on the boot disk, before Linux starts (step 3.2
+above). A slot that keeps failing before Linux is up, for example a kernel
+panic, runs out of tries after 3 boots, and U-Boot boots the next slot in
+`BOOT_ORDER`. If no slot has tries left, it resets both to 3 and restarts.
+
+When Linux is up, meta-rauc's `rauc-mark-good.service` runs `rauc status
+mark-good` after `boot-complete.target`, on every boot. That marks the
+booted slot good and sets its tries back to 3 (`fw_setenv`). So on a
+running system the boot counters show 3 for the booted slot (`fw_printenv`,
+or the web app's [diagnostics](#checking-on-the-device)), and the countdown
+is visible only on U-Boot's serial console or when Linux doesn't come up. This is
+the demo's state until Phase 2, in which only a passed health check marks a
+slot good, guarded by the hardware watchdog.
+
+`rauc install` writes the new rootfs into the other slot and makes it the
+first in `BOOT_ORDER` with 3 tries. The slot that was running stays second,
+as the fallback.
+
 ### First boot
 
 `demo-ota-disk-setup.service` runs before `/data` is mounted, as long as the
@@ -117,15 +139,17 @@ data partition doesn't reach the end of the disk yet, so once per flashing:
 
 ## Checking on the device
 
-```sh
-ls -l /dev/demo-ota/                  # links to mmcblk0* (SD) or sd* (USB)
-findmnt /boot /data                   # both on the boot disk
-cat /proc/cmdline                     # root=PARTUUID=... rauc.slot=A|B
-lsblk -o NAME,SIZE,PARTUUID,MOUNTPOINTS
-rauc status                           # slots on /dev/demo-ota/rootfs-a|b
-fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT
-journalctl -b -u demo-ota-disk-setup  # first boot: new identifier, data grown
-```
+The image has no login (no SSH, root locked), so the checks go through the
+web app over the network: `http://<the Pi's address>/` shows the boot disk
+and the boot counters, `http://<the Pi's address>/diag` the details as JSON
+([app/README.md](../app/README.md#diagnostics)).
 
-On the serial console, U-Boot prints `Booting from usb 0` or
-`Booting from mmc 0` before it picks a slot.
+| Check | In `/diag` |
+|---|---|
+| booted from the USB drive (or the SD card slot) | `boot_disk`: `sda` (`mmcblk0`); that disk's `medium`: `usb` (`sd-card`) |
+| `/`, `/boot`, `/data` on the boot disk | the boot disk's partitions 2 or 3, 1 and 4 have `mounted_at` `/`, `/boot`, `/data` |
+| nothing mounted from another disk | every other disk's partitions have `mounted_at: []` |
+| U-Boot passed the partition by its UUID | `root_partuuid` set, `cmdline` has `rauc.slot=A` or `B` |
+| the first boot grew the data partition | `data_fills_disk: true` |
+| boot counters on the boot disk | `boot_counters` (read from `/boot/uboot.env`, the boot disk's partition 1): the booted slot has 3 tries (marked good) |
+| what RAUC installed | `rauc_status`: a `slot.rootfs.0` or `slot.rootfs.1` section per installed slot; before the first install only `system` |
