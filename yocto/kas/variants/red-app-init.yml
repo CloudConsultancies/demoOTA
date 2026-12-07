@@ -1,6 +1,6 @@
 # Variant red-app-init (#23, #52, #54): an update of green that is broken on
-# purpose: the web app's service fails at every start, so a health check
-# never passes (Phase 2: the slot is never marked good). See
+# purpose: the web app's service fails at every start, so the health check
+# (demo-ota-health) fails and the device falls back. See
 # yocto/README.md "How red is broken"; red-app-run.yml and red-boot.yml are
 # the other ways.
 # Overlay on demo-ota.yml:

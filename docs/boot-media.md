@@ -114,18 +114,70 @@ above). A slot that keeps failing before Linux is up, for example a kernel
 panic, runs out of tries after 3 boots, and U-Boot boots the next slot in
 `BOOT_ORDER`. If no slot has tries left, it resets both to 3 and restarts.
 
-When Linux is up, meta-rauc's `rauc-mark-good.service` runs `rauc status
-mark-good` after `boot-complete.target`, on every boot. That marks the
-booted slot good and sets its tries back to 3 (`fw_setenv`). So on a
-running system the boot counters show 3 for the booted slot (`fw_printenv`,
-or the web app's [diagnostics](#checking-on-the-device)), and the countdown
-is visible only on U-Boot's serial console or when Linux doesn't come up. This is
-the demo's state until Phase 2, in which only a passed health check marks a
-slot good, guarded by the hardware watchdog.
+When Linux is up, only the [health check](#health-check) marks the booted
+slot good, after the web app has run healthy for a while. Marking a slot
+good sets its tries back to 3. Until then the counters show U-Boot's
+countdown: the booted slot has 2 tries left (fewer if earlier boots of it
+failed). A slot that
+fails the health check is marked bad, or uses up its tries, and the
+device falls back.
 
 `rauc install` writes the new rootfs into the other slot and makes it the
 first in `BOOT_ORDER` with 3 tries. The slot that was running stays second,
 as the fallback.
+
+A slot's boot status, as `rauc status` shows it, comes from the same
+counters: **good** if the slot is in `BOOT_ORDER` and has tries left,
+**bad** otherwise. `rauc status mark-bad` sets its tries to 0 and takes it
+out of `BOOT_ORDER`; the next `rauc install` into it puts it back first.
+
+### Health check
+
+`demo-ota-health.service`
+([demo-ota-health](../yocto/meta-demo-ota/recipes-core/demo-ota-health/)) runs
+once per boot, after the web app has started. It replaces meta-rauc's
+`rauc-mark-good.service`, which marked every slot good that booted, and
+which the image leaves out.
+
+1. It waits `DEMO_OTA_HEALTH_WAIT_SECONDS` (distro config). The wait must be
+   longer than `DEMO_OTA_RED_RUN_SECONDS`: an app that answers at first and
+   fails later (red-app-run) has failed by then. The image recipe and `make
+   image-check` refuse a shorter wait.
+2. It checks once: the web app answers `http://127.0.0.1/status`, and
+   systemd has not restarted it (`NRestarts` 0 in `systemctl show
+   demo-ota-app`). One check is enough: red-app-init never answers, and
+   red-app-run has been restarted at least once by then.
+3. The result:
+
+   | Check | Other slot | What it does | Then |
+   |---|---|---|---|
+   | passed | any | `rauc status mark-good booted` | the slot is kept |
+   | failed | good | `rauc status mark-bad booted`, reboot | U-Boot boots the other slot at once |
+   | failed | not good | reboot only | U-Boot counts down this slot's tries as for any failed boot |
+
+   Not marking a slot bad when the other one is bad too keeps the device
+   from going back and forth between two bad slots, for example if green
+   fails right after a fallback from red. Boot counting then decides as
+   for a boot failure: after 3 tries U-Boot resets the counters and starts
+   again with the slots in `BOOT_ORDER`.
+
+Every step writes its result to `/data/demo-ota-health/A` or `B`: `state`
+(`waiting`, `passed`, `failed`), `reason`, `boot_id`, `time` and
+`wait_seconds`. It is on the data partition, so it survives the reboot:
+after a fallback the failed slot's reason is still there. The web app shows
+it (see [below](#checking-on-the-device)); the journal has the same lines.
+
+`multi-user.target` is reached after the check, so about the wait later
+than without it. Nothing in the image waits for it; the web app answers
+from its start.
+
+A device that hangs silently (no kernel panic, no userspace left to
+reboot it) before the check would stay hung: a production device has a
+hardware watchdog for that. The demo has none, because none of its
+scenarios hang (README, [Device image](../README.md#device-image)).
+
+`make health-test` tests the script without a device, with stubs for
+`curl`, `systemctl`, `rauc` and `sleep`.
 
 ### First boot
 
@@ -140,8 +192,9 @@ data partition doesn't reach the end of the disk yet, so once per flashing:
 ## Checking on the device
 
 The image has no login (no SSH, root locked), so the checks go through the
-web app over the network: `http://<the Pi's address>/` shows the boot disk
-and the boot counters, `http://<the Pi's address>/diag` the details as JSON
+web app over the network: `http://<the Pi's address>/` shows the boot disk,
+the boot counters, each slot's boot status and the health check, and
+`http://<the Pi's address>/diag` the details as JSON
 ([app/README.md](../app/README.md#diagnostics)).
 
 | Check | In `/diag` |
@@ -151,5 +204,8 @@ and the boot counters, `http://<the Pi's address>/diag` the details as JSON
 | nothing mounted from another disk | every other disk's partitions have `mounted_at: []` |
 | U-Boot passed the partition by its UUID | `root_partuuid` set, `cmdline` has `rauc.slot=A` or `B` |
 | the first boot grew the data partition | `data_fills_disk: true` |
-| boot counters on the boot disk | `boot_counters` (read from `/boot/uboot.env`, the boot disk's partition 1): the booted slot has 3 tries (marked good) |
+| boot counters on the boot disk | `boot_counters` (read from `/boot/uboot.env`, the boot disk's partition 1): the booted slot has 3 tries once marked good, 2 (or fewer) while the health check of this boot waits |
+| each slot's boot status | `slot_boot_status`: `good` or `bad` for A and B (by RAUC's rule, from the boot counters) |
+| the health check of this boot | `health_check`: `not started`, `waiting`, `passed` or `failed` |
+| why a slot failed, also after the fallback | `health_checks`: per slot the last `state`, `reason` and `time`; `this_boot` tells whether it is from the current boot |
 | what RAUC installed | `rauc_status`: a `slot.rootfs.0` or `slot.rootfs.1` section per installed slot; before the first install only `system` |

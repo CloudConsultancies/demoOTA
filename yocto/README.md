@@ -254,8 +254,8 @@ mode (`red_mode`).
 
 | Variant (mode) | What breaks | What the device does | For |
 |---|---|---|---|
-| red-app-init (`app-init`) | a systemd drop-in, `demo-ota-app.service.d/red-app-init-fails.conf` (recipe `demo-ota-app`), makes the web app's service fail at every start | boots normally, but nothing listens on port 80 (`systemctl status demo-ota-app` shows the failure) | the health check: it never passes, so the slot is never marked good and the device rolls back (Phase 2) |
-| red-app-run (`app-run`) | a systemd drop-in, `demo-ota-app.service.d/red-app-run-crashes.conf` (recipe `demo-ota-app`), sets `RuntimeMaxSec=`: systemd stops the web app after `DEMO_OTA_RED_RUN_SECONDS` (distro config, default 30) and records the service as failed (result `timeout`); `Restart=on-failure` starts it again 2 s later | boots normally; the page answers for `DEMO_OTA_RED_RUN_SECONDS`, then not for about 2 s, over and over (`systemctl show demo-ota-app -p NRestarts` counts up) | a health check that waits: one that marks the slot good at the app's first answer misses this failure, and the slot stays (Phase 2) |
+| red-app-init (`app-init`) | a systemd drop-in, `demo-ota-app.service.d/red-app-init-fails.conf` (recipe `demo-ota-app`), makes the web app's service fail at every start | boots normally, but nothing listens on port 80 (`systemctl status demo-ota-app` shows the failure) | the health check: the app never answers, so the check fails, marks the slot bad and reboots, and the device falls back |
+| red-app-run (`app-run`) | a systemd drop-in, `demo-ota-app.service.d/red-app-run-crashes.conf` (recipe `demo-ota-app`), sets `RuntimeMaxSec=`: systemd stops the web app after `DEMO_OTA_RED_RUN_SECONDS` (distro config, default 30) and records the service as failed (result `timeout`); `Restart=on-failure` starts it again 2 s later | boots normally; the page answers for `DEMO_OTA_RED_RUN_SECONDS`, then not for about 2 s, over and over (`systemctl show demo-ota-app -p NRestarts` counts up) | a health check that waits: one that marked the slot good at the app's first answer would miss this failure. Ours waits `DEMO_OTA_HEALTH_WAIT_SECONDS`, longer than `DEMO_OTA_RED_RUN_SECONDS`, sees `NRestarts` above 0, marks the slot bad and reboots, and the device falls back |
 | red-boot (`boot`) | `/sbin/init` is a script that prints a message and exits (`demo_ota_break_init` in the image recipe) | the kernel panics ("Attempted to kill init"), reboots after 5 s (`panic=5`), and U-Boot counts down the slot's tries: after 3 it boots the other slot | boot counting |
 
 `panic=5` is on the kernel command line of every image
@@ -265,11 +265,13 @@ image and which bundles don't change. Without it, a panic would hang until
 someone power-cycles the Pi. The builder checks each variant's rootfs:
 each red has its broken part, green and blue don't.
 
-Marking a slot good after the health check, and the hardware watchdog,
-come in Phase 2; until then, meta-rauc's `rauc-mark-good.service` marks
-every slot good at boot, so red-app-init shows only a page that never
-answers and red-app-run a page that goes away again and again, and neither
-rolls back.
+Only the health check, `demo-ota-health`, marks a slot good
+([docs/boot-media.md](../docs/boot-media.md#health-check)); meta-rauc's
+`rauc-mark-good`, which marked every slot good that booted, is left out of
+the image (`BAD_RECOMMENDATIONS`). So all three reds fall back on their
+own. `make image-check` checks the health check is in every variant and
+`rauc-mark-good` in none, and the builder checks the same in each built
+image's manifest. `make health-test` tests the check's script.
 
 ### Flashing green
 
@@ -457,5 +459,6 @@ partitions ([docs/boot-media.md](../docs/boot-media.md)).
 `boot.cmd.in` is our copy of meta-rauc-raspberrypi's. When a pin bump
 changes that file, `make image-check` fails: carry its changes over into
 ours, then put its new checksum into `UPSTREAM_BOOT_CMD` in
-[`scripts/image-check.py`](../scripts/image-check.py). Marking a slot good after a
-health check, and the hardware watchdog, come in Phase 2.
+[`scripts/image-check.py`](../scripts/image-check.py). Only the health check
+marks a slot good ([docs/boot-media.md](../docs/boot-media.md#health-check)).
+There is no hardware watchdog (README, [Device image](../README.md#device-image)).

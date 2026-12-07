@@ -27,8 +27,10 @@ architecture, scenarios and roadmap.
 - Boot media: the same image boots from the SD card slot and from a USB
   drive (`docs/boot-media.md`). Never name a fixed device (`mmcblk0`,
   `mmc 0`): U-Boot uses `${devtype} ${devnum}`, Linux `/dev/demo-ota/*`.
-- Automatic rollback is on the device: boot counting + hardware watchdog;
-  a slot is marked good only after the health check passes.
+- Automatic rollback is on the device: boot counting + health check;
+  a slot is marked good only after the health check passes
+  (`demo-ota-health`, never meta-rauc's `rauc-mark-good`). No hardware
+  watchdog in the demo (decision on #64).
 - One image for the whole fleet: nothing device-specific in the image;
   device identity (ID, X.509 certificate) is provisioned into the data
   partition separately.
