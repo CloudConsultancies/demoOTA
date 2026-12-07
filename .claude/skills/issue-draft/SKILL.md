@@ -1,6 +1,6 @@
 ---
 name: issue-draft
-description: Draft a GitHub issue for this repo in the chat (title, labels, body with Context, Acceptance criteria and Notes, or the scenario template for demo scenarios) and create it with gh only after the user approves. Use when the user says "draft an issue", "open an issue", "create a ticket", "capture this as a task", "add this to the backlog", or when a new task, bug or demo scenario comes up in discussion.
+description: Draft a GitHub issue for this repo in the chat (title, labels, body with Goal, Context, Acceptance criteria and Notes, or the scenario template for demo scenarios) and create it with gh only after the user approves. Use when the user says "draft an issue", "open an issue", "create a ticket", "capture this as a task", "add this to the backlog", or when a new task, bug or demo scenario comes up in discussion.
 ---
 
 # Draft an issue
@@ -20,7 +20,7 @@ Issues are drafted in the chat first and created only after the user approves.
 
 | Kind of work | Template | Body sections |
 |---|---|---|
-| feature, infrastructure, hardening, cleanup, decision | `.github/ISSUE_TEMPLATE/task.yml` | *Context*, *Acceptance criteria*, *Notes* |
+| feature, infrastructure, hardening, cleanup, decision | `.github/ISSUE_TEMPLATE/task.yml` | *Goal*, *Context*, *Acceptance criteria*, *Notes* |
 | something is broken | `.github/ISSUE_TEMPLATE/bug.yml` | *What happened*, *Expected behaviour*, *Failing workflow run*, *Logs* |
 | a scripted demo | `.github/ISSUE_TEMPLATE/scenario.yml` | *Goal*, *OTA features shown*, *Steps*, *Expected observations*, *Reset*, *Notes* |
 
@@ -49,6 +49,7 @@ web form.
 ## 4. Write the draft
 
 - **Title:** imperative or a noun phrase, specific, under ~80 characters.
+- **Goal:** what the change achieves, in a few sentences.
 - **Context:** why it is needed and what exists today.
 - **Acceptance criteria:** a checklist (`- [ ]`) of checkable outcomes, not
   activities. Each item can be verified by reading the code, running a `make`
@@ -65,6 +66,9 @@ Show the draft in the chat exactly as it will be created:
 ```
 **Title:** ...
 **Labels:** `enhancement`, `infra`
+
+### Goal
+...
 
 ### Context
 ...

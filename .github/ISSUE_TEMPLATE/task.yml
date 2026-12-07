@@ -3,6 +3,13 @@ description: A change to implement (feature, infrastructure, hardening, cleanup)
 labels: [enhancement]
 body:
   - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What this change achieves, in a few sentences.
+    validations:
+      required: true
+  - type: textarea
     id: context
     attributes:
       label: Context
