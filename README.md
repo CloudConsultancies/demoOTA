@@ -4,8 +4,9 @@ Demonstrate Over-The-Air (OTA) updates on real hardware: a Raspberry Pi 4 on the
 (extendable to a small fleet of Pis), an embedded Linux image built in AWS, and update
 rollouts, rollbacks and failure recovery driven entirely from GitHub Actions.
 
-> Status: planning. Device side decided (Yocto + RAUC); fleet backend still to be
-> decided. The roadmap is below; work will be tracked as GitHub issues.
+> Status: in progress. Device side decided (Yocto + RAUC); fleet backend decided
+> (AWS IoT Core Jobs, devices provisioned by claim). The roadmap is below; work is
+> tracked as GitHub issues.
 
 ## Goal
 
@@ -41,7 +42,7 @@ updates.
 2. The *release* workflow publishes a signed release (bundle, SBOM, CVE report) from S3.
 3. The *rollout* or *rollback* workflow creates a job in the fleet backend for a device
    group, for example the canary first, then the rest.
-4. Each Pi keeps an outbound MQTT/TLS connection to the fleet backend. When it gets a
+4. Each Pi keeps an outbound MQTT/TLS connection to AWS IoT Core. When it gets a
    job, it downloads the bundle from S3 over HTTPS and installs it into the inactive
    rootfs slot with RAUC, then reboots into it.
 5. On the device, a health check and boot counting decide whether the new slot is
@@ -57,9 +58,11 @@ Details:
 - **Artifacts:** RAUC bundles, signed in CI, stored in S3. Devices download them over
   HTTPS with pre-signed URLs.
 - **Devices:** one or more Raspberry Pi 4s at home. Each device connects only outward
-  to the fleet backend (TLS, a certificate per device), so no port forwarding is needed.
-- **Fleet backend:** tells devices what to install, rolls out in groups, and collects
-  results. The options are described below.
+  to the fleet backend (TLS, a certificate per device, made on the device at first
+  boot), so no port forwarding is needed.
+- **Fleet backend:** AWS IoT Core Jobs tells devices what to install, rolls out in
+  groups, and collects results. Why this backend and how devices get their identity:
+  [Fleet backend](#fleet-backend-aws-iot-core-jobs).
 - **Everything through GitHub Actions:** build, sign, publish, roll out and roll back
   are all workflows. CI reaches AWS through GitHub OIDC (no long-lived keys). The
   one-time AWS bootstrap is applied by hand ([infra/bootstrap](infra/bootstrap/README.md)).
@@ -68,15 +71,16 @@ Details:
 
 Built with **Yocto** (`meta-raspberrypi`) and updated with **RAUC**
 (`meta-rauc-community`). This is the industry-standard embedded Linux stack: full
-control of the image, signed bundles, A/B slots and boot counting, and RAUC works with
-any of the fleet backends below.
+control of the image, signed bundles, A/B slots and boot counting. RAUC needs no
+particular fleet backend: a small agent on the device drives it
+([Fleet backend](#fleet-backend-aws-iot-core-jobs)).
 
 | Partition | Content |
 |---|---|
 | boot | firmware, bootloader, boot-slot selection |
 | rootfs A | one image slot (read-only) |
 | rootfs B | the other image slot (read-only) |
-| data | persistent: the fleet's Wi-Fi config, device identity, app data, logs |
+| data | persistent: the fleet's Wi-Fi config, the claim certificate, device identity (key and certificate), app data, logs |
 
 - An update is written to the inactive slot, then the device reboots into it.
 - **SD card slot or USB drive:** the same image boots from both, and the device uses
@@ -115,27 +119,76 @@ rotation and what to do if a key leaks: [docs/signing.md](docs/signing.md).
 
 The design supports 1..N Raspberry Pi 4 targets, starting with the one on the desk.
 
-- **One image for every device.** Nothing device-specific is built in. Each device's
-  identity (device ID, X.509 certificate) is provisioned into the data partition after
-  flashing.
+- **One image for every device.** Nothing device-specific is built in. Each device
+  creates its own identity (private key and X.509 certificate, named after the Pi's
+  serial number) on first boot and keeps it in the data partition
+  ([Device identity](#device-identity-fleet-provisioning-by-claim)).
 - **One Wi-Fi for every device.** The SD card image carries the fleet's Wi-Fi config
   in its data partition, written by CI from GitHub secrets. The rootfs and the RAUC
   bundles never hold it, so it survives every update and rollback. Setup, flashing
   and changing the Wi-Fi: [docs/wifi.md](docs/wifi.md).
-- **Groups and staged rollouts:** a canary group gets an update first, then the rest of
-  the fleet.
-- **Per-device status:** current version, active slot, last update result.
+- **Groups and staged rollouts:** a canary group (a thing group) gets an update first,
+  then the rest of the fleet.
+- **Per-device status:** current version, active slot, last update result, kept in
+  each device's shadow.
 - **Rollout safety:** if updates fail beyond a threshold, the rollout is aborted
   before it reaches the rest of the fleet.
 - *Optional:* virtual devices (the same stack built for QEMU arm64, run on ephemeral
   EC2) to make the fleet bigger without more hardware.
 
-### Fleet backend (to be decided)
+### Fleet backend: AWS IoT Core Jobs
 
-| Option | Pros | Cons |
-|---|---|---|
-| **AWS IoT Core Jobs** (recommended) | serverless, pay per use; thing groups; rollout rate and abort-on-failure settings; device shadow for status | a small agent on the device runs `rauc install` and reports the result |
-| Eclipse hawkBit | open source, built for fleets, web UI, rollout groups with error thresholds, a ready-made RAUC client | a Java server to host (an EC2 instance started for each demo) |
+The fleet backend is **AWS IoT Core Jobs** (decided in #69). A rollout is an IoT job
+for a thing group; a small agent on each device receives the job, runs
+`rauc install`, reboots, and reports the result once the health check has passed.
+
+- **Serverless:** things, certificates, thing groups and job history cost nothing
+  while idle and survive between demos. Nothing has to be started for a demo.
+- **Rollouts:** thing groups, the job rollout rate and the abort-on-failure threshold
+  cover the staged and the aborted rollout scenarios.
+- **Status:** each device's shadow holds its version, active slot and last update
+  result.
+- **The price:** we write the device agent ourselves, in Go, and the fleet status is
+  shown in workflow summaries instead of a web UI.
+
+Considered and rejected: **Eclipse hawkBit**. It is open source and built for fleets,
+with a web UI, rollout groups with error thresholds and a ready-made RAUC client. But
+it is a server (EC2, database, TLS, DNS) that would have to be started for every demo,
+and it would lose the fleet state when stopped unless storage were added.
+
+### Device identity: fleet provisioning by claim
+
+Devices get their identity through **AWS IoT fleet provisioning by claim**:
+
+1. A **claim certificate** goes into the data partition of the SD card image, written
+   by CI from GitHub secrets, the same way as the Wi-Fi ([docs/wifi.md](docs/wifi.md)).
+   It is the same for every card. Its policy allows only provisioning: connecting and
+   the fleet provisioning topics, nothing else.
+2. On first boot the agent generates the device's own private key and sends a
+   certificate signing request (`CreateCertificateFromCsr`). **The private key never
+   leaves the device.** Key and certificate are kept in the data partition, so they
+   survive every update and rollback.
+3. The agent calls `RegisterThing` with the Pi's serial number.
+4. The provisioning template creates the thing, attaches the device policy (the
+   device's own topics, jobs and shadow only) and adds the thing to a thing group.
+5. A **pre-provisioning hook** allows only serial numbers on an allow-list, so the
+   claim certificate alone cannot register unknown devices.
+
+A **re-flashed Pi** has lost its key, so it provisions again with the claim
+certificate. The pre-provisioning hook sees that its serial number is already a thing
+and revokes the thing's older certificates; the thing, its group and its job history
+stay.
+
+Why: one SD card image for the whole fleet and no step after flashing. That matters
+here because the data partition is ext4 and the cards are flashed on Windows, the Pis
+have no console, and the image has no login. Rejected alternative: a certificate per
+device made by a `make` target. It would need one SD card image per device, and the
+private key would be created off the device and stored in S3.
+
+**In production** the claim certificate shared by every device would be replaced:
+either the device key lives in a **secure element** (a TPM or a crypto chip) and never
+exists outside it, or the manufacturer installs a device certificate at the factory
+and the devices register by **just-in-time provisioning** with the manufacturer's CA.
 
 ## OTA scenarios
 
@@ -179,9 +232,9 @@ vehicles) and NIS2 (operators of essential services).
 ## Cost model
 
 The cloud side is pay-per-use. Build instances exist only while a build runs. S3 holds
-a few GB of bundles and caches. AWS IoT Core costs cents per month for a few devices.
-If hawkBit is chosen, it runs only during a demo. The Pis are the only always-on
-devices.
+a few GB of bundles and caches. AWS IoT Core costs cents per month for a few devices,
+and its things, certificates, thing groups and job history cost nothing while idle.
+The Pis are the only always-on devices.
 
 ## Roadmap
 
@@ -190,7 +243,7 @@ devices.
 | 0. Foundation | AWS bootstrap (Terraform state, GitHub OIDC, IAM roles, S3 buckets), signing keys |
 | 1. Image build | Yocto + RAUC for Pi 4 on ephemeral EC2 in CI, green/blue/red variants, demo web app, SBOM and CVE report |
 | 2. Device update | A/B partition layout, RAUC, boot counting, health check (no hardware watchdog, see [Device image](#device-image)) |
-| 3. Fleet backend | choose the backend, device provisioning, rollout and rollback workflows, fleet status; the health check's "the device has reached the cloud" |
+| 3. Fleet backend | AWS IoT Core Jobs (decided in #69): device provisioning by claim, device agent, rollout and rollback workflows, fleet status; the health check's "the device has reached the cloud" |
 | 4. Scenarios | regular update, manual rollback, automatic rollback |
 | 5. Fleet scenarios | staged rollout, aborted rollout, second Pi (optional: QEMU virtual devices), audit log, incident record on aborted rollout |
 
