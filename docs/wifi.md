@@ -7,8 +7,9 @@ image: CI writes them into the **data partition of the SD card image**
 credentials, and the Wi-Fi config survives every update and rollback.
 
 The image stays the same for the whole fleet. The Wi-Fi is the same for
-every device, so it is not device-specific; device identity (Phase 3) is
-provisioned separately.
+every device, so it is not device-specific. Device identity is not in the
+image either: each device creates it on first boot
+([README, Device identity](../README.md#device-identity-fleet-provisioning-by-claim)).
 
 ## Setting the Wi-Fi (once)
 

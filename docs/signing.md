@@ -21,8 +21,9 @@ Two levels, both EC P-256:
    reflashing anything.
 
 Nothing in the image is device-specific: every device carries the same CA
-certificate. Device identity certificates for the fleet backend are a
-separate PKI (Phase 3, provisioning).
+certificate. Device identity certificates for the fleet backend are not
+part of this PKI: AWS IoT Core issues them when a device provisions itself
+on first boot ([README, Device identity](../README.md#device-identity-fleet-provisioning-by-claim)).
 
 ## Where the keys are
 
