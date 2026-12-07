@@ -36,11 +36,13 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   masked
 - that the layer holds no certificate or key except the CA certificate
   (the image is device-neutral)
-- the image variant (#23, #52) of the kas overlay this runs with, named by
-  the environment (EXPECT_VARIANT green|blue|red-app|red-boot; make
-  image-check runs every variant): its colour, the SD card image (wic.xz +
-  bmap) for green only, red-app and red-boot broken in their way (app: a
-  drop-in makes the web app's service fail; boot: /sbin/init replaced) and
+- the image variant (#23, #52, #54) of the kas overlay this runs with,
+  named by the environment (EXPECT_VARIANT
+  green|blue|red-app-init|red-app-run|red-boot; make image-check runs
+  every variant): its colour, the SD card image (wic.xz + bmap) for green
+  only, the reds broken in their way (app-init: a drop-in makes the web
+  app's service fail at start; app-run: a drop-in makes systemd stop it as
+  failed after DEMO_OTA_RED_RUN_SECONDS; boot: /sbin/init replaced) and
   the others not broken, and panic=5 on the kernel command line
 """
 import os
@@ -74,7 +76,8 @@ OVERRIDES = [
 VARIANTS = {
     "green": ("green", ""),
     "blue": ("blue", ""),
-    "red-app": ("red", "app"),
+    "red-app-init": ("red", "app-init"),
+    "red-app-run": ("red", "app-run"),
     "red-boot": ("red", "boot"),
 }
 
@@ -218,15 +221,29 @@ def check_variant(tinfoil, image, app):
     want = ["wic.bmap", "wic.xz"] if colour == "green" else []
     check(wic == want, f"SD card image types: {', '.join(want) or 'none'} ({', '.join(wic) or 'none'})")
 
-    # Red, mode app: the drop-in, from this layer, that fails the service
-    dropin = local_file(app, "red-app-fails.conf")
+    # Red, modes app-init and app-run: the drop-ins, from this layer, that
+    # fail the service at start and after a while
+    install = app.getVar("do_install", expand=False) or ""
+    dropin = local_file(app, "red-app-init-fails.conf")
     with open(dropin) as f:
         text = f.read()
     check(in_layer(dropin) and "ExecStartPre=" in text and "exit 1" in text,
-          f"red-app-fails.conf comes from meta-demo-ota and fails the service ({dropin})")
-    check(("red-app-fails.conf" in app.getVar("do_install")) and
-          '"${DEMO_OTA_BREAK}" = "app"' in (app.getVar("do_install", expand=False) or ""),
-          "demo-ota-app installs the drop-in only if DEMO_OTA_BREAK is app")
+          f"red-app-init-fails.conf comes from meta-demo-ota and fails the service ({dropin})")
+    check(("red-app-init-fails.conf" in install) and '"${DEMO_OTA_BREAK}" = "app-init"' in install,
+          "demo-ota-app installs red-app-init-fails.conf only if DEMO_OTA_BREAK is app-init")
+    dropin = local_file(app, "red-app-run-crashes.conf")
+    with open(dropin) as f:
+        text = f.read()
+    check(in_layer(dropin) and "RuntimeMaxSec=@SECONDS@s" in text,
+          f"red-app-run-crashes.conf comes from meta-demo-ota and stops the service after a while ({dropin})")
+    check(("red-app-run-crashes.conf" in install) and '"${DEMO_OTA_BREAK}" = "app-run"' in install
+          and "${DEMO_OTA_RED_RUN_SECONDS}" in install,
+          "demo-ota-app installs red-app-run-crashes.conf only if DEMO_OTA_BREAK is app-run, "
+          "with DEMO_OTA_RED_RUN_SECONDS")
+    if brk == "app-run":
+        seconds = app.getVar("DEMO_OTA_RED_RUN_SECONDS") or ""
+        check(seconds.isdigit() and int(seconds) > 0,
+              f"the web app runs a whole number of seconds above 0 before it fails ({seconds or 'unset'})")
     unitdir = app.getVar("systemd_system_unitdir")
     check(f"{unitdir}/demo-ota-app.service.d" in app.getVar("FILES:demo-ota-app").split(),
           f"demo-ota-app packages the drop-in directory ({unitdir}/demo-ota-app.service.d)")

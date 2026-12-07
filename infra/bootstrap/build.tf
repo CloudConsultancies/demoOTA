@@ -30,9 +30,9 @@
 # which neither role trusts.
 # ---------------------------------------------------------------------------
 locals {
-  # The image variants (yocto/kas/variants/, #23, #52); only green has an SD
-  # card image
-  image_variants = ["green", "blue", "red-app", "red-boot"]
+  # The image variants (yocto/kas/variants/, #23, #52, #54); only green has
+  # an SD card image
+  image_variants = ["green", "blue", "red-app-init", "red-app-run", "red-boot"]
 
   build_kinds = {
     main = {

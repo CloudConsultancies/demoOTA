@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The RAUC bundles of a build, one per image variant (green, blue, red-app,
-# red-boot; #23, #52), from the builder's throwaway signature to the
+# The RAUC bundles of a build, one per image variant (green, blue,
+# red-app-init, red-app-run, red-boot; #23, #52, #54), from the builder's throwaway signature to the
 # bundles signed with the release key (see docs/signing.md, "How CI signs").
 # Run by the Build workflow through make; each command runs in its own job
 # and handles every variant in VARIANTS:
@@ -31,7 +31,7 @@
 #   BUILD_KIND            main|branch, for the names (default: main; fetch
 #                         takes it as its argument)
 #   VARIANTS              the image variants of the build (default: green blue
-#                         red-app red-boot)
+#                         red-app-init red-app-run red-boot)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (fetch, upload)
 #   AWS_REGION            default eu-north-1
 #   RAUC_SIGNING_KEY / RAUC_SIGNING_CERT   PEM contents (sign; CI: secrets of
@@ -66,9 +66,10 @@ case $KIND in
 esac
 COMMIT=$(commit)
 STAMP=$("$REPO_ROOT/scripts/build-stamp.sh" "$COMMIT" "$KIND")
-read -ra VARIANT_LIST <<<"${VARIANTS:-green blue red-app red-boot}"
+read -ra VARIANT_LIST <<<"${VARIANTS:-green blue red-app-init red-app-run red-boot}"
 for c in "${VARIANT_LIST[@]}"; do
-  [[ $c =~ ^(green|blue|red-app|red-boot)$ ]] || die "unknown variant '$c' in VARIANTS (green, blue, red-app, red-boot)"
+  [[ $c =~ ^(green|blue|red-app-init|red-app-run|red-boot)$ ]] \
+    || die "unknown variant '$c' in VARIANTS (green, blue, red-app-init, red-app-run, red-boot)"
 done
 ((${#VARIANT_LIST[@]} > 0)) || die "VARIANTS names no variant"
 
@@ -124,7 +125,7 @@ manifest() { # manifest <bundle>
 
 # The bundle carries the devices' compatible string and its variant's
 # version, and the build-info file is the one of this variant: its
-# variant, colour, red mode (red-app: app, red-boot: boot, others: none)
+# variant, colour, red mode (red-<mode>: <mode>, others: none)
 # and a version that ends in .<variant>[.branch] (#52)
 check_manifest() { # check_manifest <bundle>
   local want got colour=${VARIANT%%-*} mode="" suffix=".$VARIANT"

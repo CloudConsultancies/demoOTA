@@ -286,10 +286,10 @@ wifi-github-secrets: ## Store the fleet's Wi-Fi from WIFI_FILE (default ~/demo-o
 KAS_FILE      := yocto/kas/demo-ota.yml
 # Image variants (#23): kas overlays on KAS_FILE, yocto/kas/variants/<variant>.yml.
 # VARIANT: the one make image builds. VARIANTS: those make build-remote
-# builds, in one builder run. Red comes in two variants, one per way it is
-# broken (#52): red-app and red-boot.
+# builds, in one builder run. Red comes in three variants, one per way it
+# is broken (#52, #54): red-app-init, red-app-run and red-boot.
 VARIANT_DIR   := yocto/kas/variants
-ALL_VARIANTS  := green blue red-app red-boot
+ALL_VARIANTS  := green blue red-app-init red-app-run red-boot
 VARIANT       ?= green
 VARIANTS      ?= $(ALL_VARIANTS)
 KAS_VERSION   := 5.5
@@ -310,7 +310,7 @@ check-variant = case " $(ALL_VARIANTS) " in *" $(1) "*) ;; \
 	  *) echo "Unknown variant '$(1)': one of $(ALL_VARIANTS)."; exit 1 ;; esac
 
 .PHONY: image
-image: ## Build VARIANT (green, blue, red-app, red-boot) with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE_DIR set)
+image: ## Build VARIANT (green, blue, red-app-init, red-app-run, red-boot) with kas (on the builder: KAS_WORK_DIR, DL_DIR, SSTATE_DIR set)
 	@for v in KAS_WORK_DIR DL_DIR SSTATE_DIR; do \
 	  [ -n "$${!v}" ] || { echo "Set $$v: the image is built on the builder (make build-remote), not here."; exit 1; }; \
 	done
@@ -399,7 +399,7 @@ build-stamp: ## Print the build stamp of BUILD_COMMIT (default HEAD) and BUILD_K
 # commit (BUILD_COMMIT, default HEAD) must be pushed: the builder fetches
 # it from GitHub. CI then always runs build-host-down.
 .PHONY: build-remote
-build-remote: ## Build VARIANTS (default green blue red-app red-boot) on an on-demand builder of BUILD_KIND (main|branch), stream the log
+build-remote: ## Build VARIANTS (default ALL_VARIANTS) on an on-demand builder of BUILD_KIND (main|branch), stream the log
 	@[ -n "$(BUILD_KIND)" ] || { echo "Set BUILD_KIND=main|branch."; exit 1; }
 	@$(foreach v,$(VARIANTS),$(call check-variant,$(v));) true
 	BUILD_VARIANTS="$(VARIANTS)" scripts/build-remote.sh $(BUILD_KIND)

@@ -11,9 +11,10 @@ name: Build
 #   <stamp>:   commit date (UTC) and short SHA, e.g. 2026-12-01_1432Z_e36c315
 #              (make build-stamp); every job works it out from the commit.
 #   other ref: fails before touching AWS.
-# One builder run builds the image variants green, blue, red-app and
-# red-boot (#23, #52), each under <stamp>/<variant>/; the two reds are
-# broken in two ways (the web app fails; the kernel panics). See
+# One builder run builds the image variants green, blue, red-app-init,
+# red-app-run and red-boot (#23, #52, #54), each under <stamp>/<variant>/;
+# the three reds are broken in three ways (the web app fails at start; it
+# fails after a while; the kernel panics). See
 # yocto/README.md "Image variants".
 # The builder signs each RAUC bundle with a throwaway key. The build job
 # checks that the CA keyring refuses it. Green's SD card image has no

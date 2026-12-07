@@ -1,7 +1,8 @@
-# Variant red-boot (#23, #52): an update of green that is broken on purpose:
+# Variant red-boot (#23, #52, #54): an update of green that is broken on purpose:
 # /sbin/init exits at once, so the kernel panics and reboots (panic=5), and
 # U-Boot's boot counter falls back to the other slot. See yocto/README.md
-# "How red is broken"; red-app.yml is the other way.
+# "How red is broken"; red-app-init.yml and red-app-run.yml are the
+# other ways.
 # Overlay on demo-ota.yml:
 #   kas build yocto/kas/demo-ota.yml:yocto/kas/variants/red-boot.yml
 # (make image VARIANT=red-boot)
