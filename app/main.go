@@ -1,11 +1,14 @@
 // Command demo-ota-app is the demoOTA web app: a page in the image colour
-// that shows the image version, git commit, active RAUC slot and uptime,
-// and the same values as JSON at /status.
+// that shows the image version, git commit, active RAUC slot, uptime, boot
+// disk and boot counters; the first values as JSON at /status, the
+// diagnostics (boot disk, mounts, counters, RAUC status) at /diag.
 //
 // On the device systemd starts it (demo-ota-app.service) with the defaults.
 // For development, point the flags at the sample files in testdata/:
 //
-//	go run . -addr :8080 -image testdata/image -cmdline testdata/cmdline
+//	go run . -addr :8080 -image testdata/image -cmdline testdata/cmdline \
+//	  -mountinfo testdata/mountinfo -sys-block testdata/sys/block \
+//	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs
 package main
 
 import (
@@ -27,7 +30,23 @@ func main() {
 	imagePath := flag.String("image", "/etc/demo-ota/image", "image values file")
 	cmdlinePath := flag.String("cmdline", "/proc/cmdline", "kernel command line")
 	uptimePath := flag.String("uptime", "/proc/uptime", "system uptime file")
+	// The diagnostics (diag.go); read for every request, so a missing file
+	// shows in /diag, it doesn't stop the app
+	// (cmdline is the flag above, set after flag.Parse).
+	diag := diagPaths{
+		mountinfo:  "/proc/self/mountinfo",
+		sysBlock:   "/sys/block",
+		ubootEnv:   "/boot/uboot.env",
+		raucStatus: "/data/central.raucs",
+	}
+	// flag.StringVar stores the value straight into a variable that exists
+	// already, here the fields of diag
+	flag.StringVar(&diag.mountinfo, "mountinfo", diag.mountinfo, "mount table of the process")
+	flag.StringVar(&diag.sysBlock, "sys-block", diag.sysBlock, "block devices in sysfs")
+	flag.StringVar(&diag.ubootEnv, "uboot-env", diag.ubootEnv, "U-Boot environment with the boot counters")
+	flag.StringVar(&diag.raucStatus, "rauc-status", diag.raucStatus, "RAUC's central slot status file")
 	flag.Parse()
+	diag.cmdline = *cmdlinePath
 
 	// No time stamps in the log: journald adds its own
 	log.SetFlags(0)
@@ -48,7 +67,7 @@ func main() {
 	}
 
 	// & takes the address of the new struct: s is a *server (a pointer)
-	s := &server{image: image, slot: slot, uptimePath: *uptimePath}
+	s := &server{image: image, slot: slot, uptimePath: *uptimePath, diag: diag}
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           s.routes(),

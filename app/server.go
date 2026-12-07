@@ -1,9 +1,11 @@
 package main
 
-// This file holds the HTTP side: the page (/) and the JSON (/status).
+// This file holds the HTTP side: the page (/) and the JSON (/status and
+// /diag).
 
 import (
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -12,11 +14,12 @@ import (
 
 // server holds what the handlers need. The image values and the slot do not
 // change while the system runs, so they are read once at start; the uptime
-// is read for every request.
+// and the diagnostics are read for every request.
 type server struct {
 	image      ImageInfo
 	slot       Slot
 	uptimePath string
+	diag       diagPaths
 }
 
 // routes returns the handler for all requests. Since Go 1.22 a pattern can
@@ -26,6 +29,7 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handlePage)
 	mux.HandleFunc("GET /status", s.handleStatus)
+	mux.HandleFunc("GET /diag", s.handleDiag)
 	return mux
 }
 
@@ -51,12 +55,23 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(st)
 }
 
+// handleDiag answers /diag with the diagnostics as JSON. It always answers
+// 200: what could not be read is in the "errors" field.
+func (s *server) handleDiag(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ") // read by people, in a browser
+	enc.Encode(readDiag(s.diag))
+}
+
 // pageData is what the page template gets: the status plus the values that
 // are only for display.
 type pageData struct {
 	Status
-	Background string
-	Uptime     string
+	Background   string
+	Uptime       string
+	BootDisk     string
+	BootCounters string
 }
 
 // handlePage answers / with the HTML page, background in the image colour.
@@ -73,6 +88,7 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request) {
 		// time.Duration counts nanoseconds; its String gives e.g. "1h2m3s"
 		Uptime: (time.Duration(st.UptimeSeconds) * time.Second).String(),
 	}
+	data.BootDisk, data.BootCounters = diagSummary(readDiag(s.diag))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := page.Execute(w, data); err != nil {
 		log.Printf("page: %v", err)
@@ -100,6 +116,7 @@ var page = template.Must(template.New("page").Parse(`<!DOCTYPE html>
   table { margin: 0 auto; font-size: 1.4rem; border-spacing: 1.5rem 0.4rem; }
   th { text-align: right; font-weight: normal; opacity: 0.8; }
   td { text-align: left; font-family: ui-monospace, monospace; }
+  a { color: #fff; opacity: 0.8; }
 </style>
 </head>
 <body>
@@ -110,8 +127,27 @@ var page = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <tr><th>Commit</th><td>{{.Commit}}</td></tr>
 <tr><th>Active slot</th><td>{{.Bootname}} ({{.Name}})</td></tr>
 <tr><th>Uptime</th><td>{{.Uptime}}</td></tr>
+<tr><th>Boot disk</th><td>{{.BootDisk}}</td></tr>
+<tr><th>Boot counters</th><td>{{.BootCounters}}</td></tr>
 </table>
+<p><a href="/diag">Diagnostics (JSON)</a></p>
 </main>
 </body>
 </html>
 `))
+
+// diagSummary gives the two page rows of the diagnostics, for example
+// "sda (usb, 32.0 GB)" and "order B A, A 3, B 3"; "unknown" for what could
+// not be read.
+func diagSummary(d Diag) (bootDisk, counters string) {
+	bootDisk, counters = "unknown", "unknown"
+	for _, disk := range d.Disks {
+		if disk.Boot {
+			bootDisk = fmt.Sprintf("%s (%s, %.1f GB)", disk.Name, disk.Medium, float64(disk.SizeBytes)/1e9)
+		}
+	}
+	if c := d.BootCounters; c != nil {
+		counters = fmt.Sprintf("order %s, A %s, B %s", c["BOOT_ORDER"], c["BOOT_A_LEFT"], c["BOOT_B_LEFT"])
+	}
+	return bootDisk, counters
+}

@@ -7,6 +7,8 @@ red). It shows:
 - the colour, the image version and the git commit it was built from
 - the active RAUC slot: the one the device booted from, e.g. `A (rootfs.0)`
 - the system uptime (it restarts at 0 after an update or a rollback)
+- the boot disk, e.g. `sda (usb, 32.0 GB)`, and the boot counters, e.g.
+  `order A B, A 3, B 3` (from the [diagnostics](#diagnostics))
 
 The page reloads every 5 seconds, so an update, a reboot or a rollback shows
 up without a click. `GET /status` returns the same values as JSON, for the
@@ -15,6 +17,28 @@ Phase 2 health check and for the fleet:
 ```json
 {"colour":"green","version":"2026.12.02+abc1234","commit":"abc1234…","slot":"A","slot_name":"rootfs.0","uptime_seconds":3723}
 ```
+
+## Diagnostics
+
+`GET /diag` returns, as indented JSON, what the boot checks of
+[docs/boot-media.md](../docs/boot-media.md#checking-on-the-device) need. The
+image has no login (no SSH, root locked), so this is how to see them, over
+the network. Read-only, and nothing in it is secret: the Wi-Fi config in
+`/data` is not read.
+
+| Field | What | Source |
+|---|---|---|
+| `cmdline`, `root_partuuid` | the kernel command line and the `root=PARTUUID=` U-Boot passed | `/proc/cmdline` |
+| `boot_disk` | the disk that holds the mounted `/` | the device of `/` in `/proc/self/mountinfo` |
+| `disks` | every disk (`mmcblk*`: `sd-card`, `sd*`: `usb`) with its partitions, their start and size, and where each is mounted | `/sys/block`, `/proc/self/mountinfo` |
+| `data_fills_disk` | partition 4 of the boot disk ends within 4 MiB of the disk's end: `demo-ota-disk-setup` grew it on the first boot | `/sys/block` |
+| `boot_counters` | `BOOT_ORDER`, `BOOT_A_LEFT`, `BOOT_B_LEFT` (CRC checked) | `/boot/uboot.env` |
+| `rauc_status` | RAUC's status of each slot it installed into (bundle version, time, count); missing before the first install | `/data/central.raucs` |
+| `errors` | what couldn't be read; the other fields are still filled | |
+
+The diagnostics are read for every request, and they never stop the app:
+a part that fails is listed in `errors`, and the page shows `unknown` for
+it. `/status` stays as it is (the health check of Phase 2 reads it).
 
 ## Where the values come from
 
@@ -44,8 +68,9 @@ make app-run    # http://127.0.0.1:8080 with the sample values in testdata/
 ```
 
 `make app-run` takes `APP_ADDR` for another address. The flags `-addr`,
-`-image`, `-cmdline` and `-uptime` change where the app listens and what it
-reads (`go run . -h` lists them); on the device it runs with the defaults.
+`-image`, `-cmdline`, `-uptime`, `-mountinfo`, `-sys-block`, `-uboot-env`
+and `-rauc-status` change where the app listens and what it reads (`go run
+. -h` lists them); on the device it runs with the defaults.
 
 ## Code structure
 
@@ -56,9 +81,10 @@ one package, `main`, so it builds to one program. Standard library only.
 |---|---|
 | [`main.go`](main.go) | start: flags, read the values, run the HTTP server, stop cleanly on SIGTERM (systemd stop) |
 | [`status.go`](status.go) | reading the three sources into the types `ImageInfo`, `Slot` and `Status` |
-| [`server.go`](server.go) | the HTTP handlers for `/` and `/status` and the HTML template |
-| [`status_test.go`](status_test.go), [`server_test.go`](server_test.go) | unit tests (`go test` runs every `TestXxx` function in `*_test.go`) |
-| [`testdata/`](testdata/) | sample `image`, `cmdline` and `uptime` files for the tests and `make app-run` (`go` ignores this directory when building) |
+| [`diag.go`](diag.go) | reading the diagnostics into `Diag`: disks, mounts, boot counters, RAUC status |
+| [`server.go`](server.go) | the HTTP handlers for `/`, `/status` and `/diag` and the HTML template |
+| [`status_test.go`](status_test.go), [`diag_test.go`](diag_test.go), [`server_test.go`](server_test.go) | unit tests (`go test` runs every `TestXxx` function in `*_test.go`) |
+| [`testdata/`](testdata/) | samples for the tests and `make app-run` (`go` ignores this directory when building): `image`, `cmdline`, `uptime`, and a Pi booted from a USB drive with an SD card in the slot: `mountinfo`, `sys/block/`, `uboot.env`, `central.raucs` |
 
 Go points that the code uses, with comments where they appear:
 
@@ -77,6 +103,11 @@ Go points that the code uses, with comments where they appear:
   waits with `select` for either a server error or the stop signal.
 - **Table-driven tests.** A list of cases, each run as a subtest with
   `t.Run`.
+- **Binary formats.** `encoding/binary` reads the CRC at the start of
+  `uboot.env` (little-endian), `hash/crc32` checks it, `bytes.Split` cuts
+  the entries at the zero bytes.
+- **Unexported fields.** A struct field in lower case (`Partition.dev`) is
+  visible only inside the package, and `encoding/json` leaves it out.
 
 ## On the device
 

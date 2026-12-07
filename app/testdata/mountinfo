@@ -1,0 +1,10 @@
+22 1 8:2 / / ro,relatime shared:1 - ext4 /dev/root ro
+23 22 0:5 / /dev rw,nosuid shared:2 - devtmpfs devtmpfs rw,size=1838760k
+24 22 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+25 22 0:23 / /sys ro,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+26 22 0:24 / /run rw,nosuid,nodev shared:13 - tmpfs tmpfs rw,mode=755
+31 22 8:1 / /boot rw,relatime shared:20 - vfat /dev/sda1 rw,fmask=0022,dmask=0022
+32 22 8:4 / /data rw,relatime shared:21 - ext4 /dev/sda4 rw
+40 22 8:2 / / ro,nosuid,nodev,relatime shared:1 - ext4 /dev/root ro
+41 31 8:1 / /boot ro,relatime shared:20 - vfat /dev/sda1 rw,fmask=0022,dmask=0022
+42 22 0:30 / /tmp rw,nosuid,nodev shared:30 - tmpfs tmpfs rw

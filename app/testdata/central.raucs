@@ -1,0 +1,12 @@
+[slot.rootfs.1]
+bundle.compatible=demo-ota-rpi4
+bundle.version=2026.12.05+685091d.blue
+bundle.hash=4f5c0d2e9b1a7c3e8d6f0a2b4c6e8f0a1b3d5f7a9c1e3f5a7b9d1f3a5c7e9b1d
+status=ok
+sha256=0d8e2f4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c
+size=1073741824
+installed.transaction=2f0c6a1e-8b4d-4c2a-9e7f-3a5b1d9c7e0f
+installed.timestamp=2026-12-07T09:30:00Z
+installed.count=1
+activated.timestamp=2026-12-07T09:30:02Z
+activated.count=1
