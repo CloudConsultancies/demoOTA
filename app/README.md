@@ -9,10 +9,13 @@ red). It shows:
 - the system uptime (it restarts at 0 after an update or a rollback)
 - the boot disk, e.g. `sda (usb, 32.0 GB)`, and the boot counters, e.g.
   `order A B, A 3, B 3` (from the [diagnostics](#diagnostics))
+- each slot's boot status, e.g. `A good, B bad`, and the health check of
+  this boot: `not started`, `waiting (60 s)`, `passed` or `failed: <reason>`
+  (from the [diagnostics](#diagnostics))
 
 The page reloads every 5 seconds, so an update, a reboot or a rollback shows
-up without a click. `GET /status` returns the same values as JSON, for the
-Phase 2 health check and for the fleet:
+up without a click. `GET /status` returns the first values as JSON, for the
+health check and for the fleet:
 
 ```json
 {"colour":"green","version":"2026.12.02+abc1234","commit":"abc1234…","slot":"A","slot_name":"rootfs.0","uptime_seconds":3723}
@@ -34,11 +37,14 @@ the network. Read-only, and nothing in it is secret: the Wi-Fi config in
 | `data_fills_disk` | partition 4 of the boot disk ends within 4 MiB of the disk's end: `demo-ota-disk-setup` grew it on the first boot | `/sys/block` |
 | `boot_counters` | `BOOT_ORDER`, `BOOT_A_LEFT`, `BOOT_B_LEFT` (CRC checked) | `/boot/uboot.env` |
 | `rauc_status` | RAUC's status file: `[system]` with the `boot-id` RAUC last saw, and a `[slot.rootfs.N]` section for each slot it installed into (bundle version, time, count) | `/data/central.raucs` |
+| `slot_boot_status` | `good` or `bad` for slots A and B, by RAUC's rule for U-Boot: good if the slot is in `BOOT_ORDER` and has tries left (what `rauc status` shows) | `/boot/uboot.env` |
+| `health_check` | the [health check](../docs/boot-media.md#health-check) of the booted slot in this boot: `not started`, `waiting`, `passed` or `failed`; left out without `rauc.slot=` | `/data/demo-ota-health/<slot>`, `/proc/sys/kernel/random/boot_id` |
+| `health_checks` | the last result of each slot's health check (state, reason, time, wait, `this_boot`), also from earlier boots: after a fallback, why the other slot failed | `/data/demo-ota-health/A` and `B` |
 | `errors` | what couldn't be read; the other fields are still filled | |
 
 The diagnostics are read for every request, and they never stop the app:
 a part that fails is listed in `errors`, and the page shows `unknown` for
-it. `/status` stays as it is (the health check of Phase 2 reads it).
+it. `/status` stays as it is (the health check reads it).
 
 ## Where the values come from
 
@@ -68,8 +74,8 @@ make app-run    # http://127.0.0.1:8080 with the sample values in testdata/
 ```
 
 `make app-run` takes `APP_ADDR` for another address. The flags `-addr`,
-`-image`, `-cmdline`, `-uptime`, `-mountinfo`, `-sys-block`, `-uboot-env`
-and `-rauc-status` change where the app listens and what it reads (`go run
+`-image`, `-cmdline`, `-uptime`, `-mountinfo`, `-sys-block`, `-uboot-env`,
+`-rauc-status`, `-health-dir` and `-boot-id` change where the app listens and what it reads (`go run
 . -h` lists them); on the device it runs with the defaults.
 
 ## Code structure
@@ -81,10 +87,10 @@ one package, `main`, so it builds to one program. Standard library only.
 |---|---|
 | [`main.go`](main.go) | start: flags, read the values, run the HTTP server, stop cleanly on SIGTERM (systemd stop) |
 | [`status.go`](status.go) | reading the three sources into the types `ImageInfo`, `Slot` and `Status` |
-| [`diag.go`](diag.go) | reading the diagnostics into `Diag`: disks, mounts, boot counters, RAUC status |
+| [`diag.go`](diag.go) | reading the diagnostics into `Diag`: disks, mounts, boot counters, the slots' boot status, RAUC status, health check |
 | [`server.go`](server.go) | the HTTP handlers for `/`, `/status` and `/diag` and the HTML template |
 | [`status_test.go`](status_test.go), [`diag_test.go`](diag_test.go), [`server_test.go`](server_test.go) | unit tests (`go test` runs every `TestXxx` function in `*_test.go`) |
-| [`testdata/`](testdata/) | samples for the tests and `make app-run` (`go` ignores this directory when building): `image`, `cmdline`, `uptime`, and a Pi booted from a USB drive with an SD card in the slot: `mountinfo`, `sys/block/`, `uboot.env`, `central.raucs` |
+| [`testdata/`](testdata/) | samples for the tests and `make app-run` (`go` ignores this directory when building): `image`, `cmdline`, `uptime`, and a Pi booted from a USB drive with an SD card in the slot: `mountinfo`, `sys/block/`, `uboot.env`, `central.raucs`, `boot_id`, and `health/` (slot A passed its health check in this boot, B failed one earlier) |
 
 Go points that the code uses, with comments where they appear:
 

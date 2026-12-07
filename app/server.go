@@ -72,6 +72,8 @@ type pageData struct {
 	Uptime       string
 	BootDisk     string
 	BootCounters string
+	SlotStatus   string
+	HealthCheck  string
 }
 
 // handlePage answers / with the HTML page, background in the image colour.
@@ -88,7 +90,7 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request) {
 		// time.Duration counts nanoseconds; its String gives e.g. "1h2m3s"
 		Uptime: (time.Duration(st.UptimeSeconds) * time.Second).String(),
 	}
-	data.BootDisk, data.BootCounters = diagSummary(readDiag(s.diag))
+	data.BootDisk, data.BootCounters, data.SlotStatus, data.HealthCheck = diagSummary(readDiag(s.diag))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := page.Execute(w, data); err != nil {
 		log.Printf("page: %v", err)
@@ -129,6 +131,8 @@ var page = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <tr><th>Uptime</th><td>{{.Uptime}}</td></tr>
 <tr><th>Boot disk</th><td>{{.BootDisk}}</td></tr>
 <tr><th>Boot counters</th><td>{{.BootCounters}}</td></tr>
+<tr><th>Slot status</th><td>{{.SlotStatus}}</td></tr>
+<tr><th>Health check</th><td>{{.HealthCheck}}</td></tr>
 </table>
 <p><a href="/diag">Diagnostics (JSON)</a></p>
 </main>
@@ -136,11 +140,11 @@ var page = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 </html>
 `))
 
-// diagSummary gives the two page rows of the diagnostics, for example
-// "sda (usb, 32.0 GB)" and "order B A, A 3, B 3"; "unknown" for what could
-// not be read.
-func diagSummary(d Diag) (bootDisk, counters string) {
-	bootDisk, counters = "unknown", "unknown"
+// diagSummary gives the page rows of the diagnostics, for example
+// "sda (usb, 32.0 GB)", "order B A, A 3, B 3", "A good, B bad" and
+// "waiting (60 s)"; "unknown" for what could not be read.
+func diagSummary(d Diag) (bootDisk, counters, slotStatus, health string) {
+	bootDisk, counters, slotStatus, health = "unknown", "unknown", "unknown", "unknown"
 	for _, disk := range d.Disks {
 		if disk.Boot {
 			bootDisk = fmt.Sprintf("%s (%s, %.1f GB)", disk.Name, disk.Medium, float64(disk.SizeBytes)/1e9)
@@ -149,5 +153,23 @@ func diagSummary(d Diag) (bootDisk, counters string) {
 	if c := d.BootCounters; c != nil {
 		counters = fmt.Sprintf("order %s, A %s, B %s", c["BOOT_ORDER"], c["BOOT_A_LEFT"], c["BOOT_B_LEFT"])
 	}
-	return bootDisk, counters
+	if st := d.SlotBootStatus; st != nil {
+		slotStatus = fmt.Sprintf("A %s, B %s", st["A"], st["B"])
+	}
+	if d.HealthCheck != "" {
+		health = d.HealthCheck
+		// The booted slot's result of this boot, if there is one
+		for _, h := range d.HealthChecks {
+			if !h.ThisBoot || h.State != d.HealthCheck {
+				continue
+			}
+			switch h.State {
+			case "waiting":
+				health = fmt.Sprintf("waiting (%d s)", h.WaitSeconds)
+			case "failed":
+				health = "failed: " + h.Reason
+			}
+		}
+	}
+	return bootDisk, counters, slotStatus, health
 }

@@ -11,6 +11,9 @@ package main
 //     partitions and sizes
 //   - /boot/uboot.env: the boot counters, as U-Boot and fw_setenv write them
 //   - /data/central.raucs: RAUC's slot status, once it installed a bundle
+//   - /data/demo-ota-health/A and B: the last result of the health check
+//     of each slot (#64), and /proc/sys/kernel/random/boot_id to tell
+//     whether a result is from this boot
 //
 // Nothing here writes, and nothing here is secret (the Wi-Fi config in
 // /data is not read). Every part is read on its own: one that fails is
@@ -27,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +44,8 @@ type diagPaths struct {
 	sysBlock   string
 	ubootEnv   string
 	raucStatus string
+	healthDir  string
+	bootID     string
 }
 
 // Diag is everything /diag returns. omitempty leaves a field out of the
@@ -52,8 +58,32 @@ type Diag struct {
 	Disks         []Disk                       `json:"disks"`
 	BootCounters  map[string]string            `json:"boot_counters,omitempty"`
 	RaucStatus    map[string]map[string]string `json:"rauc_status,omitempty"`
-	Errors        []string                     `json:"errors"`
+	// SlotBootStatus is "good" or "bad" for slots A and B, by RAUC's rule
+	// for U-Boot (see slotBootStatus)
+	SlotBootStatus map[string]string `json:"slot_boot_status,omitempty"`
+	// HealthCheck is the state of this boot's health check of the booted
+	// slot: waiting, passed, failed, or "not started" (no result from this
+	// boot yet). Empty, and left out, without a RAUC slot.
+	HealthCheck string `json:"health_check,omitempty"`
+	// HealthChecks is the last result of each slot's health check, also
+	// from earlier boots: after a fallback, why the other slot failed
+	HealthChecks map[string]HealthCheck `json:"health_checks,omitempty"`
+	Errors       []string               `json:"errors"`
 }
+
+// HealthCheck is the last result of the health check of one slot, as
+// demo-ota-health writes it to /data/demo-ota-health/<slot>.
+type HealthCheck struct {
+	State       string `json:"state"` // waiting, passed or failed
+	Reason      string `json:"reason"`
+	Time        string `json:"time"` // UTC, as the device's clock had it
+	WaitSeconds int    `json:"wait_seconds"`
+	ThisBoot    bool   `json:"this_boot"` // written during the current boot
+}
+
+// healthStates are the states the health check writes; "not started" is
+// the app's own, for a boot without a result yet.
+var healthStates = map[string]bool{"waiting": true, "passed": true, "failed": true}
 
 // Disk is one disk the kernel sees: the boot disk and any other.
 type Disk struct {
@@ -128,13 +158,101 @@ func readDiag(p diagPaths) Diag {
 
 	if d.BootCounters, err = readUbootEnv(p.ubootEnv); err != nil {
 		fail("boot counters", err)
+	} else {
+		d.SlotBootStatus = slotBootStatus(d.BootCounters)
 	}
 	// RAUC writes the file at its first start ([system] boot-id); a fresh
 	// /data may not have it yet: not an error
 	if d.RaucStatus, err = readIni(p.raucStatus); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		fail("rauc status", err)
 	}
+
+	if d.HealthChecks, err = readHealthChecks(p.healthDir, p.bootID); err != nil {
+		fail("health check", err)
+	}
+	if booted := cmdlineSlot(d.Cmdline); booted != "" {
+		d.HealthCheck = "not started"
+		if h, ok := d.HealthChecks[booted]; ok && h.ThisBoot {
+			d.HealthCheck = h.State
+		}
+	}
 	return d
+}
+
+// cmdlineSlot returns the bootname of rauc.slot= (A or B) on the command
+// line, or "" without one.
+func cmdlineSlot(cmdline string) string {
+	for _, arg := range strings.Fields(cmdline) {
+		if v, found := strings.CutPrefix(arg, "rauc.slot="); found {
+			if _, ok := slotNames[v]; ok {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// slotBootStatus gives each slot's boot status as RAUC's U-Boot backend
+// decides it (`rauc status`): good if the slot is in BOOT_ORDER and has
+// tries left. `rauc status mark-bad` takes the slot out of BOOT_ORDER and
+// sets its tries to 0; mark-good sets them back to 3. The tries are
+// hexadecimal, as U-Boot and RAUC write them; one that can't be read is
+// "unknown".
+func slotBootStatus(counters map[string]string) map[string]string {
+	order := strings.Fields(counters["BOOT_ORDER"])
+	status := make(map[string]string)
+	for bootname := range slotNames {
+		left, err := strconv.ParseUint(counters["BOOT_"+bootname+"_LEFT"], 16, 32)
+		switch {
+		case err != nil:
+			status[bootname] = "unknown"
+		case left > 0 && slices.Contains(order, bootname):
+			status[bootname] = "good"
+		default:
+			status[bootname] = "bad"
+		}
+	}
+	return status
+}
+
+// readHealthChecks reads the result file of each slot in dir, as
+// demo-ota-health writes it: a [health-check] section with state, reason,
+// boot_id, time and wait_seconds. A slot without a file (never checked)
+// is left out; a missing dir is not an error either (no check yet since
+// the disk was flashed). bootIDPath is the kernel's ID of this boot.
+func readHealthChecks(dir, bootIDPath string) (map[string]HealthCheck, error) {
+	bootID, err := os.ReadFile(bootIDPath)
+	if err != nil {
+		return nil, err
+	}
+	checks := make(map[string]HealthCheck)
+	for bootname := range slotNames {
+		sections, err := readIni(filepath.Join(dir, bootname))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		values := sections["health-check"]
+		if !healthStates[values["state"]] {
+			return nil, fmt.Errorf("%s: state %q, not waiting, passed or failed",
+				filepath.Join(dir, bootname), values["state"])
+		}
+		// Atoi gives 0 for a value it can't read: only shown, not used
+		wait, _ := strconv.Atoi(values["wait_seconds"])
+		checks[bootname] = HealthCheck{
+			State:       values["state"],
+			Reason:      values["reason"],
+			Time:        values["time"],
+			WaitSeconds: wait,
+			ThisBoot:    values["boot_id"] == strings.TrimSpace(string(bootID)),
+		}
+	}
+	if len(checks) == 0 {
+		return nil, nil
+	}
+	return checks, nil
 }
 
 // rootPARTUUID returns the value of the last root=PARTUUID= on the command

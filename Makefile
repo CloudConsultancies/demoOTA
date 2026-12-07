@@ -438,7 +438,8 @@ app-test: ## Check formatting, vet and run the unit tests of the web app
 app-run: ## Run the web app locally on APP_ADDR with the sample values in app/testdata
 	cd $(APP_DIR) && go run . -addr $(APP_ADDR) -image testdata/image -cmdline testdata/cmdline \
 	  -mountinfo testdata/mountinfo -sys-block testdata/sys/block \
-	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs
+	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs \
+	  -health-dir testdata/health -boot-id testdata/boot_id
 
 # --- Checks (no cloud access) ----------------------------------------------
 # Own data directory (.terraform-check, git-ignored): a stack already

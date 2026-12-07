@@ -14,7 +14,9 @@ import (
 
 // testDiagPaths are the samples in testdata/: a Pi booted from a 32 GB USB
 // drive (sda), slot A, with blue just installed into slot B, and an SD card
-// in the slot (mmcblk0) with nothing mounted from it.
+// in the slot (mmcblk0) with nothing mounted from it. Slot A passed its
+// health check in this boot; slot B failed one in an earlier boot (a red
+// image, before blue was installed).
 func testDiagPaths() diagPaths {
 	return diagPaths{
 		cmdline:    "testdata/cmdline",
@@ -22,6 +24,8 @@ func testDiagPaths() diagPaths {
 		sysBlock:   "testdata/sys/block",
 		ubootEnv:   "testdata/uboot.env",
 		raucStatus: "testdata/central.raucs",
+		healthDir:  "testdata/health",
+		bootID:     "testdata/boot_id",
 	}
 }
 
@@ -65,6 +69,79 @@ func TestReadDiag(t *testing.T) {
 	}
 	if v := d.RaucStatus["slot.rootfs.1"]["bundle.version"]; v != "2026.12.05+685091d.blue" {
 		t.Errorf("RAUC status: bundle.version %q", v)
+	}
+	if want := map[string]string{"A": "good", "B": "good"}; !reflect.DeepEqual(d.SlotBootStatus, want) {
+		t.Errorf("slot boot status %v", d.SlotBootStatus)
+	}
+	if d.HealthCheck != "passed" {
+		t.Errorf("health check %q", d.HealthCheck)
+	}
+	wantChecks := map[string]HealthCheck{
+		"A": {State: "passed", Reason: "the web app answers /status and was not restarted; slot marked good",
+			Time: "2026-12-07T09:21:01Z", WaitSeconds: 60, ThisBoot: true},
+		"B": {State: "failed", Reason: "systemd restarted the web app 1 times; slot marked bad, rebooting into slot A",
+			Time: "2026-12-06T16:42:05Z", WaitSeconds: 60, ThisBoot: false},
+	}
+	if !reflect.DeepEqual(d.HealthChecks, wantChecks) {
+		t.Errorf("health checks %+v", d.HealthChecks)
+	}
+}
+
+// RAUC's rule for U-Boot: good if in BOOT_ORDER with tries left (hex)
+func TestSlotBootStatus(t *testing.T) {
+	for _, tc := range []struct {
+		counters map[string]string
+		want     map[string]string
+	}{
+		// After mark-good of A
+		{map[string]string{"BOOT_ORDER": "A B", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "3"},
+			map[string]string{"A": "good", "B": "good"}},
+		// After mark-bad of B: out of the order, no tries left
+		{map[string]string{"BOOT_ORDER": "A", "BOOT_A_LEFT": "2", "BOOT_B_LEFT": "0"},
+			map[string]string{"A": "good", "B": "bad"}},
+		// Out of the order with tries left: bad; tries in hex
+		{map[string]string{"BOOT_ORDER": "B", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "a"},
+			map[string]string{"A": "bad", "B": "good"}},
+		// Tries used up in the order: bad; no counter: unknown
+		{map[string]string{"BOOT_ORDER": "B A", "BOOT_B_LEFT": "0"},
+			map[string]string{"A": "unknown", "B": "bad"}},
+	} {
+		if got := slotBootStatus(tc.counters); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%v: got %v, want %v", tc.counters, got, tc.want)
+		}
+	}
+}
+
+// No result yet in this boot: "not started"; none at all: no error
+func TestHealthCheckNotStarted(t *testing.T) {
+	p := testDiagPaths()
+	p.bootID = writeFile(t, "ffffffff-0000-4000-8000-000000000000\n")
+	d := readDiag(p)
+	if d.HealthCheck != "not started" || d.HealthChecks["A"].ThisBoot || len(d.Errors) != 0 {
+		t.Errorf("health check %q, checks %+v, errors %v", d.HealthCheck, d.HealthChecks, d.Errors)
+	}
+	p.healthDir = "testdata/missing"
+	d = readDiag(p)
+	if d.HealthCheck != "not started" || d.HealthChecks != nil || len(d.Errors) != 0 {
+		t.Errorf("without results: health check %q, checks %+v, errors %v", d.HealthCheck, d.HealthChecks, d.Errors)
+	}
+	// No RAUC slot (a PC): no health check
+	p.cmdline = writeFile(t, "root=/dev/sda2\n")
+	if d := readDiag(p); d.HealthCheck != "" {
+		t.Errorf("without a slot: health check %q", d.HealthCheck)
+	}
+}
+
+func TestReadHealthChecksErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "B"), []byte("[health-check]\nstate=fine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readHealthChecks(dir, "testdata/boot_id"); err == nil {
+		t.Error("unknown state: no error")
+	}
+	if _, err := readHealthChecks("testdata/health", "testdata/missing"); err == nil {
+		t.Error("no boot ID: no error")
 	}
 }
 
@@ -179,7 +256,8 @@ func TestDiagJSON(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"cmdline", "root_partuuid", "boot_disk", "data_fills_disk", "disks", "boot_counters", "rauc_status", "errors"} {
+	for _, key := range []string{"cmdline", "root_partuuid", "boot_disk", "data_fills_disk", "disks", "boot_counters", "rauc_status",
+		"slot_boot_status", "health_check", "health_checks", "errors"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("no %q in %v", key, got)
 		}
