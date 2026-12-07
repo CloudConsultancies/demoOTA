@@ -356,6 +356,12 @@ kernel-cve-status: ## Regenerate the kernel's CVE status from vulns.git (kas con
 disk-test: ## Test the boot-disk scripts of the image (/dev/demo-ota links, first-boot setup)
 	scripts/disk-test.sh
 
+# The health check script of the image (demo-ota-health), with stubs of
+# curl, systemctl, rauc and sleep: no root, no device
+.PHONY: health-test
+health-test: ## Test the health check script of the image (mark good, mark bad and reboot, reboot only)
+	scripts/health-test.sh
+
 # The builder installs this kas version (scripts/build-host.sh)
 .PHONY: kas-version
 kas-version: ## Print the pinned kas version

@@ -36,6 +36,11 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   masked
 - that the layer holds no certificate or key except the CA certificate
   (the image is device-neutral)
+- the health check (#64): demo-ota-health in the image and enabled,
+  meta-rauc's rauc-mark-good left out (BAD_RECOMMENDATIONS; the builder
+  checks each built image's manifest too), and the wait
+  (DEMO_OTA_HEALTH_WAIT_SECONDS) longer than DEMO_OTA_RED_RUN_SECONDS, so
+  red-app-run fails it
 - the image variant (#23, #52, #54) of the kas overlay this runs with,
   named by the environment (EXPECT_VARIANT
   green|blue|red-app-init|red-app-run|red-boot; make image-check runs
@@ -257,6 +262,30 @@ def check_variant(tinfoil, image, app):
     check("panic=5" in cmdline, "kernel command line has panic=5 (reboot after a panic)")
 
 
+def check_health(tinfoil, image, install):
+    """The health check (#64): only it marks a slot good."""
+    check("demo-ota-health" in install, "demo-ota-image installs demo-ota-health")
+    check("rauc-mark-good" not in install
+          and "rauc-mark-good" in (image.getVar("BAD_RECOMMENDATIONS") or "").split(),
+          "demo-ota-image leaves out rauc-mark-good (BAD_RECOMMENDATIONS, not in IMAGE_INSTALL)")
+    health = tinfoil.parse_recipe("demo-ota-health")
+    check(health.getVar("SYSTEMD_SERVICE:demo-ota-health") == "demo-ota-health.service",
+          "demo-ota-health enables demo-ota-health.service")
+    script = local_file(health, "demo-ota-health")
+    with open(script) as f:
+        text = f.read()
+    check(in_layer(script) and "WAIT=@WAIT_SECONDS@" in text
+          and "rauc status mark-good booted" in text and "rauc status mark-bad booted" in text,
+          f"demo-ota-health comes from meta-demo-ota, waits, marks good or bad ({script})")
+    check("${DEMO_OTA_HEALTH_WAIT_SECONDS}" in (health.getVar("do_install", expand=False) or ""),
+          "demo-ota-health installs the script with DEMO_OTA_HEALTH_WAIT_SECONDS")
+    wait = image.getVar("DEMO_OTA_HEALTH_WAIT_SECONDS") or ""
+    run = image.getVar("DEMO_OTA_RED_RUN_SECONDS") or ""
+    check(wait.isdigit() and run.isdigit() and int(wait) > int(run),
+          f"the health check waits longer ({wait or 'unset'} s) than red-app-run runs "
+          f"({run or 'unset'} s)")
+
+
 def check_boot_disk(tinfoil, install):
     """Booting from the SD card slot or a USB drive (#47)."""
     scr = tinfoil.parse_recipe("rpi-u-boot-scr")
@@ -379,6 +408,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
           "25-wlan0.network brings up wlan0 by DHCP")
 
     check_boot_disk(tinfoil, install)
+    check_health(tinfoil, image, install)
     check_kernel(tinfoil, cfg)
     check_kernel_cve_status(tinfoil, cfg)
     check_variant(tinfoil, image, app)

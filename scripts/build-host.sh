@@ -355,6 +355,14 @@ collect() { # collect <variant>: copy the variant's outputs off the deploy direc
   for f in "${want[@]}"; do
     [[ -f $OUT_DIR/$f ]] || { echo "build-host: missing output $f" >&2; return 1; }
   done
+  # Only the health check marks a slot good (#64): it is in the built image,
+  # meta-rauc's rauc-mark-good isn't (manifest lines: <package> <arch> <version>)
+  grep -q '^demo-ota-health ' "$OUT_DIR/$rootfs.manifest" ||
+    { echo "build-host: $variant: demo-ota-health is not in the image" >&2; return 1; }
+  if grep -q '^rauc-mark-good ' "$OUT_DIR/$rootfs.manifest"; then
+    echo "build-host: $variant: rauc-mark-good is in the image" >&2
+    return 1
+  fi
   python3 "$REPO_DIR/scripts/cve-summary.py" "$OUT_DIR/$(cve_of "$variant")" \
     "CVE report: $variant (${VERSION_OF[$variant]})" >"$OUT_DIR/$(cve_summary_of "$variant")" || return 1
   publish "$BUNDLE-$MACHINE.raucb" "$(bundle_of "$variant")"

@@ -9,6 +9,13 @@ IMAGE_FEATURES += "read-only-rootfs"
 
 IMAGE_INSTALL:append = " rauc"
 
+# Only the health check marks a slot good (#64): demo-ota-health, after the
+# web app has run healthy for DEMO_OTA_HEALTH_WAIT_SECONDS. meta-rauc's
+# rauc-mark-good (marks every slot good that boots) is only recommended by
+# rauc, so it is left out here.
+IMAGE_INSTALL:append = " demo-ota-health"
+BAD_RECOMMENDATIONS:append = " rauc-mark-good"
+
 # The boot disk (SD card slot or USB drive) as /dev/demo-ota/*, used by
 # fstab and RAUC, and its first-boot setup: own disk identifier, data
 # partition grown to the end of the disk. It replaces meta-rauc-raspberrypi's
@@ -47,6 +54,12 @@ python () {
     seconds = d.getVar('DEMO_OTA_RED_RUN_SECONDS') or ''
     if colour == 'red' and mode == 'app-run' and not (seconds.isdigit() and int(seconds) > 0):
         bb.fatal(f"DEMO_OTA_RED_RUN_SECONDS is '{seconds}', not a whole number of seconds above 0")
+    # The health check's wait (#64), in every variant: longer than the time
+    # red-app-run runs, or that image passes
+    wait = d.getVar('DEMO_OTA_HEALTH_WAIT_SECONDS') or ''
+    if not (wait.isdigit() and seconds.isdigit() and int(wait) > int(seconds)):
+        bb.fatal(f"DEMO_OTA_HEALTH_WAIT_SECONDS is '{wait}', not a whole number of seconds "
+                 f"above DEMO_OTA_RED_RUN_SECONDS ('{seconds}')")
 }
 
 # The red image in failure mode "boot" (#23): /sbin/init is a script that

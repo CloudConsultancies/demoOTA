@@ -1,0 +1,97 @@
+#!/bin/sh
+# demo-ota-health: the health check of the booted slot (#64), run once per
+# boot by demo-ota-health.service, after the web app has started.
+#
+# 1. Waits @WAIT_SECONDS@ s (DEMO_OTA_HEALTH_WAIT_SECONDS), so that an app
+#    that answers at first and fails later (red-app-run) has failed by then.
+# 2. Checks once: the web app answers /status, and systemd has not
+#    restarted it (NRestarts 0).
+# 3. Passed: `rauc status mark-good booted`, the slot is kept. Only this
+#    marks a slot good; the image has no rauc-mark-good.
+#    Failed, and the other slot is good: `rauc status mark-bad booted`
+#    (tries 0, out of BOOT_ORDER) and reboot, so U-Boot boots the other
+#    slot at once.
+#    Failed, and the other slot is not good: reboot only. U-Boot counts down
+#    this slot's tries as for any failed boot; two bad slots don't send the
+#    device back and forth.
+#
+# Each step's result goes to /data/demo-ota-health/<slot> (A or B), which
+# the web app shows in /diag. It survives the reboot, so after a fallback
+# the failed slot's reason is still there. docs/boot-media.md "Health
+# check" describes it all.
+#
+# DEMO_OTA_CMDLINE, DEMO_OTA_BOOT_ID and DEMO_OTA_HEALTH_DIR are for tests
+# (scripts/health-test.sh), which also put stubs of curl, systemctl, rauc
+# and sleep first in PATH.
+set -u
+WAIT=@WAIT_SECONDS@
+APP=demo-ota-app.service
+URL=http://127.0.0.1/status
+cmdline=${DEMO_OTA_CMDLINE:-/proc/cmdline}
+dir=${DEMO_OTA_HEALTH_DIR:-/data/demo-ota-health}
+boot_id=$(cat "${DEMO_OTA_BOOT_ID:-/proc/sys/kernel/random/boot_id}")
+
+slot=""
+for arg in $(cat "$cmdline"); do
+  case $arg in rauc.slot=*) slot=${arg#rauc.slot=} ;; esac
+done
+case $slot in
+  A) other=B ;;
+  B) other=A ;;
+  *) echo "demo-ota-health: no rauc.slot=A or B on the kernel command line" >&2; exit 1 ;;
+esac
+
+record() { # record <state> <reason>: the result file, then the journal
+  mkdir -p "$dir"
+  {
+    echo "# Health check of slot $slot (demo-ota-health), shown by the web app's /diag"
+    echo "[health-check]"
+    echo "state=$1"
+    echo "reason=$2"
+    echo "boot_id=$boot_id"
+    echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "wait_seconds=$WAIT"
+  } >"$dir/.$slot.tmp" && mv -f "$dir/.$slot.tmp" "$dir/$slot"
+  echo "demo-ota-health: slot $slot $1: $2"
+}
+
+record waiting "checks the web app ${WAIT} s after its start"
+sleep "$WAIT"
+
+problems=""
+curl -fsS -o /dev/null --max-time 5 "$URL" || problems="the web app does not answer /status"
+restarts=$(systemctl show -P NRestarts "$APP")
+if [ "$restarts" != 0 ]; then
+  problems="${problems:+$problems; }systemd restarted the web app ${restarts:-an unknown number of} times"
+fi
+
+if [ -z "$problems" ]; then
+  if rauc status mark-good booted; then
+    record passed "the web app answers /status and was not restarted; slot marked good"
+    exit 0
+  fi
+  record failed "rauc status mark-good failed"
+  exit 1
+fi
+
+# The other slot's boot status as RAUC sees it (U-Boot: in BOOT_ORDER with
+# tries left). The output is NAME='value' lines; the slots are numbered
+# 1, 2, ... in no fixed order, so the other one is found by its bootname.
+status=$(rauc status --output-format=shell) || status=""
+other_good=no
+for n in $(printf '%s\n' "$status" | sed -n "s/^RAUC_SLOT_BOOTNAME_\([0-9]*\)='$other'\$/\1/p"); do
+  if printf '%s\n' "$status" | grep -qx "RAUC_SLOT_BOOT_STATUS_$n='good'"; then
+    other_good=yes
+  fi
+done
+
+if [ "$other_good" = yes ]; then
+  if rauc status mark-bad booted; then
+    record failed "$problems; slot marked bad, rebooting into slot $other"
+  else
+    record failed "$problems; rauc status mark-bad failed, rebooting (boot counting decides)"
+  fi
+else
+  record failed "$problems; slot $other is not good either, rebooting (boot counting decides)"
+fi
+systemctl reboot

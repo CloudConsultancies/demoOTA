@@ -1,0 +1,20 @@
+[Unit]
+Description=demoOTA health check: mark the booted slot good, or fall back
+Documentation=https://github.com/CloudConsultancies/demoOTA/blob/main/docs/boot-media.md#health-check
+# Only on a system booted by U-Boot into a RAUC slot
+ConditionKernelCommandLine=rauc.slot
+# The wait counts from the web app's start; the result goes to /data
+After=demo-ota-app.service
+RequiresMountsFor=/data
+
+[Service]
+# Runs once per boot. multi-user.target is reached after the check, about
+# @WAIT_SECONDS@ s later than without it; nothing in the image waits for it.
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@sbindir@/demo-ota-health
+# The wait plus the check, with room to spare
+TimeoutStartSec=@TIMEOUT_SECONDS@
+
+[Install]
+WantedBy=multi-user.target
