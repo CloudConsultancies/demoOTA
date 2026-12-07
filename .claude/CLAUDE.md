@@ -31,16 +31,21 @@ architecture, scenarios and roadmap.
   a slot is marked good only after the health check passes
   (`demo-ota-health`, never meta-rauc's `rauc-mark-good`). No hardware
   watchdog in the demo (decision on #64).
-- One image for the whole fleet: nothing device-specific in the image;
-  device identity (ID, X.509 certificate) is provisioned into the data
-  partition separately.
+- One image for the whole fleet: nothing device-specific in the image.
+  Devices are provisioned by claim (AWS IoT fleet provisioning): a
+  provisioning-only claim certificate goes into the data partition from
+  GitHub secrets like the Wi-Fi; on first boot the device creates its own
+  private key (it never leaves the device), gets its certificate through a
+  CSR and registers with its serial number against an allow-list (README
+  "Device identity").
 - The fleet's Wi-Fi (the same for every device) is not in the rootfs or
   any bundle: CI writes it from GitHub secrets into the data partition of
   the SD card image (`docs/wifi.md`).
 - Yocto builds run on an ephemeral on-demand EC2 instance (the AWS
   Organization's SCP denies spot); downloads and sstate caches live in S3.
-- Fleet backend: not decided yet (AWS IoT Core Jobs recommended, Eclipse
-  hawkBit the alternative). Do not build on either before the decision.
+- Fleet backend: AWS IoT Core Jobs (decided in #69; hawkBit rejected). A
+  small device agent in Go runs `rauc install` and reports the result after
+  the health check; per-device status is in the device shadow.
 
 ## Workflows (project skills)
 
