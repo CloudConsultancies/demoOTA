@@ -33,7 +33,7 @@ the network. Read-only, and nothing in it is secret: the Wi-Fi config in
 | `disks` | every disk (`mmcblk*`: `sd-card`, `sd*`: `usb`) with its partitions, their start and size, and where each is mounted | `/sys/block`, `/proc/self/mountinfo` |
 | `data_fills_disk` | partition 4 of the boot disk ends within 4 MiB of the disk's end: `demo-ota-disk-setup` grew it on the first boot | `/sys/block` |
 | `boot_counters` | `BOOT_ORDER`, `BOOT_A_LEFT`, `BOOT_B_LEFT` (CRC checked) | `/boot/uboot.env` |
-| `rauc_status` | RAUC's status of each slot it installed into (bundle version, time, count); missing before the first install | `/data/central.raucs` |
+| `rauc_status` | RAUC's status file: `[system]` with the `boot-id` RAUC last saw, and a `[slot.rootfs.N]` section for each slot it installed into (bundle version, time, count) | `/data/central.raucs` |
 | `errors` | what couldn't be read; the other fields are still filled | |
 
 The diagnostics are read for every request, and they never stop the app:

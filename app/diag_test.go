@@ -147,8 +147,8 @@ func TestUnescapeMount(t *testing.T) {
 	}
 }
 
-// Missing files show as errors in /diag; the app goes on. Before RAUC's
-// first install there is no status file, and that is not an error.
+// Missing files show as errors in /diag; the app goes on. A missing RAUC
+// status file (fresh /data, RAUC not started yet) is not an error.
 func TestReadDiagMissing(t *testing.T) {
 	p := testDiagPaths()
 	p.ubootEnv = "testdata/missing"

@@ -152,4 +152,4 @@ and the boot counters, `http://<the Pi's address>/diag` the details as JSON
 | U-Boot passed the partition by its UUID | `root_partuuid` set, `cmdline` has `rauc.slot=A` or `B` |
 | the first boot grew the data partition | `data_fills_disk: true` |
 | boot counters on the boot disk | `boot_counters` (read from `/boot/uboot.env`, the boot disk's partition 1): the booted slot has 3 tries (marked good) |
-| what RAUC installed | `rauc_status`, after the first install |
+| what RAUC installed | `rauc_status`: a `slot.rootfs.0` or `slot.rootfs.1` section per installed slot; before the first install only `system` |

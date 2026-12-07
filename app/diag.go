@@ -129,7 +129,8 @@ func readDiag(p diagPaths) Diag {
 	if d.BootCounters, err = readUbootEnv(p.ubootEnv); err != nil {
 		fail("boot counters", err)
 	}
-	// Before RAUC's first install the status file doesn't exist: not an error
+	// RAUC writes the file at its first start ([system] boot-id); a fresh
+	// /data may not have it yet: not an error
 	if d.RaucStatus, err = readIni(p.raucStatus); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		fail("rauc status", err)
 	}
