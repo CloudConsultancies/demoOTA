@@ -1,6 +1,7 @@
 name: Demo scenario
 description: A scripted demonstration of an OTA update feature
 labels: [scenario]
+type: Feature
 body:
   - type: textarea
     id: goal
