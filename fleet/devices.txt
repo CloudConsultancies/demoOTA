@@ -1,0 +1,16 @@
+# Devices allowed to provision with the claim certificate (infra/fleet).
+#
+# One device per line: <serial number> <role>
+#   serial number  the Pi's 16 hex digits, lowercase (Serial in /proc/cpuinfo).
+#                  A Pi that is not listed is refused, and the hook logs its
+#                  serial number: see infra/fleet/README.md, "Adding a device".
+#   role           canary   gets a rollout first (thing group demo-ota-canary)
+#                  regular  every other device (thing group demo-ota-regular)
+# Every device is also in demo-ota-fleet. Its thing is demo-ota-<serial number>.
+#
+# The role counts when a device provisions for the first time; changing it
+# here does not move a device that exists already (#75).
+# A change is applied by the Infra workflow on main.
+#
+# Example:
+# 100000001234abcd canary

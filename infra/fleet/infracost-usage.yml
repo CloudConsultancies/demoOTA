@@ -1,0 +1,12 @@
+# Usage assumptions for Infracost (make cost-estimate STACK=fleet).
+# The IoT registry (thing groups, policies, certificates, the template)
+# costs nothing; the hook is billed per invocation and its log by GB.
+# Up to 3 devices, a few provisionings a month (README "Cost model").
+version: 0.1
+resource_usage:
+  aws_lambda_function.hook:
+    monthly_requests: 20
+    request_duration_ms: 1000
+  aws_cloudwatch_log_group.hook:
+    storage_gb: 0.001
+    monthly_data_ingested_gb: 0.001
