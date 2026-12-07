@@ -356,6 +356,12 @@ kernel-cve-status: ## Regenerate the kernel's CVE status from vulns.git (kas con
 disk-test: ## Test the boot-disk scripts of the image (/dev/demo-ota links, first-boot setup)
 	scripts/disk-test.sh
 
+# The health check script of the image (demo-ota-health), with stubs of
+# curl, systemctl, rauc and sleep: no root, no device
+.PHONY: health-test
+health-test: ## Test the health check script of the image (mark good, mark bad and reboot, reboot only)
+	scripts/health-test.sh
+
 # The builder installs this kas version (scripts/build-host.sh)
 .PHONY: kas-version
 kas-version: ## Print the pinned kas version
@@ -432,7 +438,8 @@ app-test: ## Check formatting, vet and run the unit tests of the web app
 app-run: ## Run the web app locally on APP_ADDR with the sample values in app/testdata
 	cd $(APP_DIR) && go run . -addr $(APP_ADDR) -image testdata/image -cmdline testdata/cmdline \
 	  -mountinfo testdata/mountinfo -sys-block testdata/sys/block \
-	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs
+	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs \
+	  -health-dir testdata/health -boot-id testdata/boot_id
 
 # --- Checks (no cloud access) ----------------------------------------------
 # Own data directory (.terraform-check, git-ignored): a stack already

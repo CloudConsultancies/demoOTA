@@ -44,8 +44,8 @@ updates.
 4. Each Pi keeps an outbound MQTT/TLS connection to the fleet backend. When it gets a
    job, it downloads the bundle from S3 over HTTPS and installs it into the inactive
    rootfs slot with RAUC, then reboots into it.
-5. On the device, a health check, the hardware watchdog and boot counting decide
-   whether the new slot is kept or the device falls back to the previous slot.
+5. On the device, a health check and boot counting decide whether the new slot is
+   kept or the device falls back to the previous slot.
 6. Devices report the update result to the fleet backend, which stores it in the S3
    audit log and per-device records. If a rollout is aborted, a workflow opens an
    incident issue in GitHub.
@@ -82,16 +82,23 @@ any of the fleet backends below.
 - **SD card slot or USB drive:** the same image boots from both, and the device uses
   only the disk it booted from, even with both plugged in. See
   [docs/boot-media.md](docs/boot-media.md).
-- **Boot counting + hardware watchdog:** a new slot gets a limited number of boot
-  attempts. Only after a health check passes (the app service is up and the device has
-  reached the cloud) is the slot marked good. Otherwise the bootloader falls back to the
-  previous slot, on the device itself, without the cloud.
+- **Boot counting + health check:** a new slot gets a limited number of boot
+  attempts. Only after the health check passes is the slot marked good: the web app
+  answers and has run without a restart for `DEMO_OTA_HEALTH_WAIT_SECONDS` (60 s).
+  Otherwise the device falls back to the previous slot, on the device itself, without
+  the cloud ([docs/boot-media.md](docs/boot-media.md#health-check)). Whether the device
+  has also reached the cloud becomes part of the check in Phase 3, with the fleet
+  backend.
+- **No hardware watchdog:** a production device would also have one, to reboot a
+  device that hangs silently (no kernel panic, no userspace left to reboot it). The
+  demo leaves it out because none of its scenarios hang: a kernel panic reboots by
+  itself, and a broken app fails the health check.
 - **Demo web app:** a small Go service started by systemd on port 80. Its page, in the
   image colour, shows the colour, version, git commit, active RAUC slot and uptime;
   `/status` returns the same values as JSON (for the health check and the fleet). The
   values come from the image itself, so a slot shows what it holds. `/diag` shows the
-  boot disk, mounts, boot counters and RAUC's slot status, read-only: the image has no
-  login. See [app/README.md](app/README.md).
+  boot disk, mounts, boot counters, each slot's boot status, RAUC's slot status and
+  the health check's result, read-only: the image has no login. See [app/README.md](app/README.md).
 
 ### Bundle signing
 
@@ -137,8 +144,8 @@ The design supports 1..N Raspberry Pi 4 targets, starting with the one on the de
 | **green** | default image, flashed once to the SD card |
 | **blue** | a regular, working update |
 | **red-boot** | deliberately broken: fails to boot (the kernel panics), so the boot counter falls back |
-| **red-app-init** | deliberately broken: boots, but the web app fails at every start, so the health check never passes (Phase 2) |
-| **red-app-run** | deliberately broken: boots, the web app starts and answers, then fails after a while (`DEMO_OTA_RED_RUN_SECONDS`), at every start; a health check that passes at the first answer misses it (Phase 2) |
+| **red-app-init** | deliberately broken: boots, but the web app fails at every start, so the health check fails and the device falls back |
+| **red-app-run** | deliberately broken: boots, the web app starts and answers, then fails after a while (`DEMO_OTA_RED_RUN_SECONDS`), at every start; the health check waits longer than that (`DEMO_OTA_HEALTH_WAIT_SECONDS`), sees the restart, and the device falls back |
 
 Every build makes all five; the version (`<date>+<sha>.red-boot`) and the
 file names say which red is which. How they are built and how red is
@@ -148,7 +155,7 @@ broken: [yocto/README.md, Image variants](yocto/README.md#image-variants).
 |---|---|---|
 | Regular update | roll out blue to a device running green | device installs into the other slot, reboots, the app shows **blue** |
 | Manual rollback | trigger the rollback workflow | device switches back to the previous slot, the app shows **green** |
-| Automatic rollback | roll out **red-boot** to a device running green or blue (**red-app-init** and **red-app-run** once the health check of Phase 2 is there) | boot fails, attempts run out or the watchdog fires; the device falls back to the image it ran before and reports a failed update |
+| Automatic rollback | roll out **red-boot**, **red-app-init** or **red-app-run** to a device running green or blue | red-boot: the boot fails until its attempts run out; red-app-init, red-app-run: the health check fails, marks the slot bad and reboots. The device falls back to the image it ran before (`/diag`: the red slot's boot status `bad`, its health check `failed` with the reason) and reports a failed update |
 | Staged fleet rollout | roll out blue: canary group first, then everyone | the fleet moves to blue group by group; status is visible per device |
 | Fleet rollout aborted | roll out **red-boot**, canary first | the canary rolls back automatically, the failure threshold is passed, the rollout stops; the rest of the fleet stays untouched; an incident issue is opened |
 
@@ -182,8 +189,8 @@ devices.
 |---|---|
 | 0. Foundation | AWS bootstrap (Terraform state, GitHub OIDC, IAM roles, S3 buckets), signing keys |
 | 1. Image build | Yocto + RAUC for Pi 4 on ephemeral EC2 in CI, green/blue/red variants, demo web app, SBOM and CVE report |
-| 2. Device update | A/B partition layout, RAUC, boot counting, watchdog, health check |
-| 3. Fleet backend | choose the backend, device provisioning, rollout and rollback workflows, fleet status |
+| 2. Device update | A/B partition layout, RAUC, boot counting, health check (no hardware watchdog, see [Device image](#device-image)) |
+| 3. Fleet backend | choose the backend, device provisioning, rollout and rollback workflows, fleet status; the health check's "the device has reached the cloud" |
 | 4. Scenarios | regular update, manual rollback, automatic rollback |
 | 5. Fleet scenarios | staged rollout, aborted rollout, second Pi (optional: QEMU virtual devices), audit log, incident record on aborted rollout |
 

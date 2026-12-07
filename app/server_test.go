@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,6 +74,8 @@ func TestPage(t *testing.T) {
 		"1h2m3s", // 3723 s
 		"sda (usb, 32.0 GB)",
 		"order B A, A 3, B 3",
+		"<td>A good, B good</td>",
+		"<td>passed</td>", // slot A's result of this boot (testdata/health/A)
 		`href="/diag"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -105,12 +109,31 @@ func TestRoutes(t *testing.T) {
 func TestPageWithoutDiag(t *testing.T) {
 	s := testServer()
 	s.diag = diagPaths{cmdline: "testdata/missing", mountinfo: "testdata/missing",
-		sysBlock: "testdata/missing", ubootEnv: "testdata/missing", raucStatus: "testdata/missing"}
+		sysBlock: "testdata/missing", ubootEnv: "testdata/missing", raucStatus: "testdata/missing",
+		healthDir: "testdata/missing", bootID: "testdata/missing"}
 	rec := get(t, s, "GET", "/")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status code %d", rec.Code)
 	}
-	if n := strings.Count(rec.Body.String(), "<td>unknown</td>"); n != 2 {
-		t.Errorf("%d rows unknown, want 2", n)
+	if n := strings.Count(rec.Body.String(), "<td>unknown</td>"); n != 4 {
+		t.Errorf("%d rows unknown, want 4", n)
+	}
+}
+
+// The health check row while the check waits and after it failed
+func TestPageHealthCheck(t *testing.T) {
+	for _, tc := range []struct{ result, want string }{
+		{"state=waiting\nreason=checks the web app 60 s after its start\nwait_seconds=60\n", "<td>waiting (60 s)</td>"},
+		{"state=failed\nreason=the web app does not answer /status\n", "<td>failed: the web app does not answer /status</td>"},
+	} {
+		s := testServer()
+		s.diag.healthDir = t.TempDir()
+		result := "[health-check]\nboot_id=8c2b6f1e-3d4a-4e5b-9c6d-7e8f9a0b1c2d\n" + tc.result
+		if err := os.WriteFile(filepath.Join(s.diag.healthDir, "A"), []byte(result), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if body := get(t, s, "GET", "/").Body.String(); !strings.Contains(body, tc.want) {
+			t.Errorf("page does not contain %q", tc.want)
+		}
 	}
 }

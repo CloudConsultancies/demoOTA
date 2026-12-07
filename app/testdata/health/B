@@ -1,0 +1,7 @@
+# Health check of slot B (demo-ota-health), shown by the web app's /diag
+[health-check]
+state=failed
+reason=systemd restarted the web app 1 times; slot marked bad, rebooting into slot A
+boot_id=1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+time=2026-12-06T16:42:05Z
+wait_seconds=60

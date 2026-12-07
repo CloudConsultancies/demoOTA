@@ -1,8 +1,9 @@
 # Variant red-app-run (#54): an update of green that is broken on purpose:
 # the web app starts and answers, but systemd stops it as failed after
 # DEMO_OTA_RED_RUN_SECONDS (default 30) and restarts it, at every start. A
-# health check that marks the slot good as soon as the app first answers
-# misses it (Phase 2). See yocto/README.md "How red is broken";
+# health check that marked the slot good as soon as the app first answers
+# would miss it; ours waits DEMO_OTA_HEALTH_WAIT_SECONDS, sees the restart
+# and the device falls back. See yocto/README.md "How red is broken";
 # red-app-init.yml and red-boot.yml are the other ways.
 # Overlay on demo-ota.yml:
 #   kas build yocto/kas/demo-ota.yml:yocto/kas/variants/red-app-run.yml

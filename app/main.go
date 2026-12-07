@@ -1,14 +1,16 @@
 // Command demo-ota-app is the demoOTA web app: a page in the image colour
 // that shows the image version, git commit, active RAUC slot, uptime, boot
-// disk and boot counters; the first values as JSON at /status, the
-// diagnostics (boot disk, mounts, counters, RAUC status) at /diag.
+// disk, boot counters, the slots' boot status and the health check; the
+// first values as JSON at /status, the diagnostics (boot disk, mounts,
+// counters, RAUC status, health check) at /diag.
 //
 // On the device systemd starts it (demo-ota-app.service) with the defaults.
 // For development, point the flags at the sample files in testdata/:
 //
 //	go run . -addr :8080 -image testdata/image -cmdline testdata/cmdline \
 //	  -mountinfo testdata/mountinfo -sys-block testdata/sys/block \
-//	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs
+//	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs \
+//	  -health-dir testdata/health -boot-id testdata/boot_id
 package main
 
 import (
@@ -38,6 +40,8 @@ func main() {
 		sysBlock:   "/sys/block",
 		ubootEnv:   "/boot/uboot.env",
 		raucStatus: "/data/central.raucs",
+		healthDir:  "/data/demo-ota-health",
+		bootID:     "/proc/sys/kernel/random/boot_id",
 	}
 	// flag.StringVar stores the value straight into a variable that exists
 	// already, here the fields of diag
@@ -45,6 +49,8 @@ func main() {
 	flag.StringVar(&diag.sysBlock, "sys-block", diag.sysBlock, "block devices in sysfs")
 	flag.StringVar(&diag.ubootEnv, "uboot-env", diag.ubootEnv, "U-Boot environment with the boot counters")
 	flag.StringVar(&diag.raucStatus, "rauc-status", diag.raucStatus, "RAUC's central slot status file")
+	flag.StringVar(&diag.healthDir, "health-dir", diag.healthDir, "results of the health check, one file per slot")
+	flag.StringVar(&diag.bootID, "boot-id", diag.bootID, "the kernel's ID of this boot")
 	flag.Parse()
 	diag.cmdline = *cmdlinePath
 

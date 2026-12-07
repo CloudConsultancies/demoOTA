@@ -1,0 +1,7 @@
+# Health check of slot A (demo-ota-health), shown by the web app's /diag
+[health-check]
+state=passed
+reason=the web app answers /status and was not restarted; slot marked good
+boot_id=8c2b6f1e-3d4a-4e5b-9c6d-7e8f9a0b1c2d
+time=2026-12-07T09:21:01Z
+wait_seconds=60
