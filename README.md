@@ -137,9 +137,10 @@ The design supports 1..N Raspberry Pi 4 targets, starting with the one on the de
 | **green** | default image, flashed once to the SD card |
 | **blue** | a regular, working update |
 | **red-boot** | deliberately broken: fails to boot (the kernel panics), so the boot counter falls back |
-| **red-app** | deliberately broken: boots, but the web app fails, so the health check never passes (Phase 2) |
+| **red-app-init** | deliberately broken: boots, but the web app fails at every start, so the health check never passes (Phase 2) |
+| **red-app-run** | deliberately broken: boots, the web app starts and answers, then fails after a while (`DEMO_OTA_RED_RUN_SECONDS`), at every start; a health check that passes at the first answer misses it (Phase 2) |
 
-Every build makes all four; the version (`<date>+<sha>.red-boot`) and the
+Every build makes all five; the version (`<date>+<sha>.red-boot`) and the
 file names say which red is which. How they are built and how red is
 broken: [yocto/README.md, Image variants](yocto/README.md#image-variants).
 
@@ -147,7 +148,7 @@ broken: [yocto/README.md, Image variants](yocto/README.md#image-variants).
 |---|---|---|
 | Regular update | roll out blue to a device running green | device installs into the other slot, reboots, the app shows **blue** |
 | Manual rollback | trigger the rollback workflow | device switches back to the previous slot, the app shows **green** |
-| Automatic rollback | roll out **red-boot** to a device running green or blue (**red-app** once the health check of Phase 2 is there) | boot fails, attempts run out or the watchdog fires; the device falls back to the image it ran before and reports a failed update |
+| Automatic rollback | roll out **red-boot** to a device running green or blue (**red-app-init** and **red-app-run** once the health check of Phase 2 is there) | boot fails, attempts run out or the watchdog fires; the device falls back to the image it ran before and reports a failed update |
 | Staged fleet rollout | roll out blue: canary group first, then everyone | the fleet moves to blue group by group; status is visible per device |
 | Fleet rollout aborted | roll out **red-boot**, canary first | the canary rolls back automatically, the failure threshold is passed, the rollout stops; the rest of the fleet stays untouched; an incident issue is opened |
 
@@ -190,7 +191,7 @@ devices.
 
 ```
 infra/       Terraform: AWS bootstrap, build host, fleet backend
-yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red-app, red-boot)
+yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red-app-init, red-app-run, red-boot)
 app/         demo web application (Go)
 fleet/       device provisioning, rollout and rollback helpers
 scenarios/   one directory per demo scenario: runbook + script

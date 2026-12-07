@@ -141,7 +141,7 @@ The signing key must never reach the builder: the builder runs the whole
 Yocto build, and a branch build runs unreviewed code. So the builder signs
 the bundle with a **throwaway key**, and a separate job re-signs it with the
 release key. A build has one bundle per image variant (green, blue,
-red-app, red-boot; [yocto/README.md](../yocto/README.md#image-variants)); every step below
+red-app-init, red-app-run, red-boot; [yocto/README.md](../yocto/README.md#image-variants)); every step below
 handles each of them. A job in the `release` environment gets the OIDC subject
 `…:environment:release`, which no AWS role trusts, so that job never touches
 AWS. The bundle moves between the jobs of the *Build* workflow

@@ -13,7 +13,8 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../..:"
 SRC_URI = "file://app;subdir=go/src/github.com/CloudConsultancies/demoOTA \
            file://demo-ota-app.service \
-           file://red-app-fails.conf \
+           file://red-app-init-fails.conf \
+           file://red-app-run-crashes.conf \
           "
 S = "${WORKDIR}/go"
 
@@ -44,14 +45,22 @@ do_install:append() {
         >${D}${sysconfdir}/demo-ota/image
     chmod 0644 ${D}${sysconfdir}/demo-ota/image
 
-    # The red image in failure mode "app" (#23): a drop-in makes the service
-    # fail at every start
-    if [ "${DEMO_OTA_BREAK}" = "app" ]; then
+    # The red image in failure mode "app-init" (#23, #54): a drop-in makes
+    # the service fail at every start
+    if [ "${DEMO_OTA_BREAK}" = "app-init" ]; then
         install -d ${D}${systemd_system_unitdir}/demo-ota-app.service.d
-        install -m 0644 ${WORKDIR}/red-app-fails.conf ${D}${systemd_system_unitdir}/demo-ota-app.service.d/
+        install -m 0644 ${WORKDIR}/red-app-init-fails.conf ${D}${systemd_system_unitdir}/demo-ota-app.service.d/
+    fi
+    # The red image in failure mode "app-run" (#54): a drop-in makes systemd
+    # stop the service as failed after DEMO_OTA_RED_RUN_SECONDS, at every start
+    if [ "${DEMO_OTA_BREAK}" = "app-run" ]; then
+        install -d ${D}${systemd_system_unitdir}/demo-ota-app.service.d
+        sed 's/@SECONDS@/${DEMO_OTA_RED_RUN_SECONDS}/g' ${WORKDIR}/red-app-run-crashes.conf \
+            >${D}${systemd_system_unitdir}/demo-ota-app.service.d/red-app-run-crashes.conf
+        chmod 0644 ${D}${systemd_system_unitdir}/demo-ota-app.service.d/red-app-run-crashes.conf
     fi
 }
 
-# The drop-in directory exists in the red image (failure mode app) only;
-# FILES must name it, or packaging fails (installed-vs-shipped)
+# The drop-in directory exists in the red images of failure modes app-init
+# and app-run only; FILES must name it, or packaging fails (installed-vs-shipped)
 FILES:${PN} += "${sysconfdir}/demo-ota ${systemd_system_unitdir}/demo-ota-app.service.d"

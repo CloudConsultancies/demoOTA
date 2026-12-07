@@ -10,7 +10,7 @@
 #                     checked against the commit after the clone),
 #                     BuildBranch, BuildRun (optional, for the build-info file),
 #                     BuildVariants (the image variants to build, #23, #52;
-#                     default "green blue red-app red-boot")
+#                     default "green blue red-app-init red-app-run red-boot")
 #
 #   1. host packages, AWS CLI, kas (version pinned in the Makefile)
 #   2. this repo at BUILD_COMMIT into /work/demoOTA (public, HTTPS)
@@ -27,8 +27,7 @@
 #      image), so a later failing step can't lose them
 #   5. checks on each variant's image: RAUC keyring is our CA, os-release
 #      has the variant's version, /etc/demo-ota/image (web app) the version,
-#      commit and colour, red-app and red-boot broken in their way and the
-#      others not, no Wi-Fi credentials in the rootfs
+#      commit and colour, the reds broken in their way and the others not, no Wi-Fi credentials in the rootfs
 #   6. outputs + a build-info file per variant to <prefix>/<stamp>/<variant>/,
 #      named demo-ota-rpi4-<variant>-<what>_<stamp>.<ext> (#41), among them
 #      the evidence (#24): SPDX SBOM, CVE report (JSON) and its summary
@@ -84,20 +83,21 @@ STAMP=$(imds tags/instance/BuildStamp 2>/dev/null) || STAMP=""
 [[ $STAMP =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}Z_${BUILD_COMMIT:0:7}(-branch)?$ ]] \
   || { echo "build-host: tag BuildStamp '$STAMP' is not a stamp of $BUILD_COMMIT" >&2; exit 1; }
 
-# The image variants (#23), in build order. Red comes in two, one per way
-# it is broken (#52): red-app and red-boot
-VARIANTS=$(imds tags/instance/BuildVariants 2>/dev/null) || VARIANTS="green blue red-app red-boot"
+# The image variants (#23), in build order. Red comes in three, one per way
+# it is broken (#52, #54): red-app-init, red-app-run and red-boot
+VARIANTS=$(imds tags/instance/BuildVariants 2>/dev/null) || VARIANTS="green blue red-app-init red-app-run red-boot"
 read -ra VARIANTS <<<"$VARIANTS"
 ((${#VARIANTS[@]} > 0)) || { echo "build-host: tag BuildVariants names no variant" >&2; exit 1; }
 declare -A SEEN=()
 for variant in "${VARIANTS[@]}"; do
-  [[ $variant =~ ^(green|blue|red-app|red-boot)$ ]] \
-    || { echo "build-host: unknown variant '$variant' (green, blue, red-app, red-boot)" >&2; exit 1; }
+  [[ $variant =~ ^(green|blue|red-app-init|red-app-run|red-boot)$ ]] \
+    || { echo "build-host: unknown variant '$variant' (green, blue, red-app-init, red-app-run, red-boot)" >&2; exit 1; }
   [[ -z ${SEEN[$variant]:-} ]] || { echo "build-host: variant $variant is named twice" >&2; exit 1; }
   SEEN[$variant]=1
 done
-# The colour of a variant (red-app, red-boot: red) and how it is broken
-# (red-app: app, red-boot: boot, the others: nothing)
+# The colour of a variant (red-app-init, red-app-run, red-boot: red) and how
+# it is broken (red-app-init: app-init, red-app-run: app-run, red-boot: boot,
+# the others: nothing)
 colour_of() { echo "${1%%-*}"; }
 red_mode_of() { [[ $1 == red-* ]] && echo "${1#red-}" || true; }
 
@@ -414,9 +414,12 @@ if [[ $BUILD_KIND == main ]]; then
 fi
 
 # --- 5. Checks ----------------------------------------------------------------
-# The red-app image's drop-in for failure mode app (demo-ota-app recipe). The
-# image is usrmerge (scarthgap's systemd), so units are under /usr/lib.
-DROPIN=/usr/lib/systemd/system/demo-ota-app.service.d/red-app-fails.conf
+# The red images' drop-ins for failure modes app-init and app-run
+# (demo-ota-app recipe). The image is usrmerge (scarthgap's systemd), so
+# units are under /usr/lib.
+DROPIN_DIR=/usr/lib/systemd/system/demo-ota-app.service.d
+DROPIN_INIT=$DROPIN_DIR/red-app-init-fails.conf
+DROPIN_RUN=$DROPIN_DIR/red-app-run-crashes.conf
 
 check_image() { # check_image <variant>
   local variant=$1 version=${VERSION_OF[$1]} colour brk ext4 dir os_version os_version_id wifi
@@ -446,7 +449,7 @@ check_image() { # check_image <variant>
   echo "ok  os-release: $(grep -E '^(VERSION|VERSION_ID)=' "$dir/os-release" | tr '\n' ' ')"
 
   # The web app's values (demo-ota-app recipe): this variant's version and
-  # colour (red for both reds), this build's commit
+  # colour (red for every red), this build's commit
   debugfs -R "cat /etc/demo-ota/image" "$ext4" >"$dir/demo-ota-image" 2>/dev/null
   if ! grep -qxF "VERSION=$version" "$dir/demo-ota-image" ||
     ! grep -qxF "COMMIT=$BUILD_COMMIT" "$dir/demo-ota-image" ||
@@ -466,14 +469,26 @@ check_image() { # check_image <variant>
     grep -q 'Type: symlink' "$dir/init-stat" || fail "/sbin/init is not the symlink to systemd"
     echo "ok  /sbin/init is the symlink to systemd"
   fi
-  debugfs -R "cat $DROPIN" "$ext4" >"$dir/dropin" 2>/dev/null
-  if [[ $brk == app ]]; then
-    grep -q '^ExecStartPre=.*exit 1' "$dir/dropin" || fail "$DROPIN is missing (failure mode app)"
-    echo "ok  $DROPIN makes the web app fail (failure mode app)"
-  else
-    [[ ! -s $dir/dropin ]] || fail "the image has $DROPIN, which makes the web app fail"
-    echo "ok  no drop-in makes the web app fail"
-  fi
+  debugfs -R "ls -p $DROPIN_DIR" "$ext4" 2>/dev/null >"$dir/dropin-ls"
+  debugfs -R "cat $DROPIN_INIT" "$ext4" >"$dir/dropin-init" 2>/dev/null
+  debugfs -R "cat $DROPIN_RUN" "$ext4" >"$dir/dropin-run" 2>/dev/null
+  case $brk in
+  app-init)
+    grep -q '^ExecStartPre=.*exit 1' "$dir/dropin-init" || fail "$DROPIN_INIT is missing (failure mode app-init)"
+    [[ ! -s $dir/dropin-run ]] || fail "the image also has $DROPIN_RUN"
+    echo "ok  $DROPIN_INIT makes the web app fail at start (failure mode app-init)"
+    ;;
+  app-run)
+    grep -qE '^RuntimeMaxSec=[1-9][0-9]*s$' "$dir/dropin-run" || fail "$DROPIN_RUN is missing or has no RuntimeMaxSec=<n>s (failure mode app-run)"
+    [[ ! -s $dir/dropin-init ]] || fail "the image also has $DROPIN_INIT"
+    echo "ok  $DROPIN_RUN stops the web app as failed after $(sed -n 's/^RuntimeMaxSec=//p' "$dir/dropin-run") (failure mode app-run)"
+    ;;
+  *)
+    ! awk -F/ 'NF > 5 && $6 != "." && $6 != ".."' "$dir/dropin-ls" | grep -q . \
+      || fail "the image has drop-ins in $DROPIN_DIR, which break the web app"
+    echo "ok  no drop-in breaks the web app"
+    ;;
+  esac
 
   # The fleet's Wi-Fi is never in the rootfs (and so never in a bundle): the
   # mount point /data is empty, and no file in /etc has a network name or key

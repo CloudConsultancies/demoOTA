@@ -35,14 +35,18 @@ RPI_EXTRA_IMAGE_BOOT_FILES:remove = "${KERNEL_IMAGETYPE}"
 IMAGE_FSTYPES = "ext4 ${@oe.utils.conditional('DEMO_OTA_SDCARD', '1', 'wic.xz wic.bmap', '', d)}"
 WKS_FILE = "demo-ota-sdimage.wks.in"
 
-# The variants (#23): a known colour, and a known way to break red
+# The variants (#23, #54): a known colour, and a known way to break red
 python () {
     colour = d.getVar('DEMO_OTA_COLOUR')
     if colour not in ('green', 'blue', 'red'):
         bb.fatal(f"DEMO_OTA_COLOUR is '{colour}', not green, blue or red")
-    if colour == 'red' and d.getVar('DEMO_OTA_RED_MODE') not in ('app', 'boot'):
-        bb.fatal(f"DEMO_OTA_RED_MODE is '{d.getVar('DEMO_OTA_RED_MODE')}', not app or boot "
-                 "(build red as variant red-app or red-boot)")
+    mode = d.getVar('DEMO_OTA_RED_MODE')
+    if colour == 'red' and mode not in ('app-init', 'app-run', 'boot'):
+        bb.fatal(f"DEMO_OTA_RED_MODE is '{mode}', not app-init, app-run or boot "
+                 "(build red as variant red-app-init, red-app-run or red-boot)")
+    seconds = d.getVar('DEMO_OTA_RED_RUN_SECONDS') or ''
+    if colour == 'red' and mode == 'app-run' and not (seconds.isdigit() and int(seconds) > 0):
+        bb.fatal(f"DEMO_OTA_RED_RUN_SECONDS is '{seconds}', not a whole number of seconds above 0")
 }
 
 # The red image in failure mode "boot" (#23): /sbin/init is a script that

@@ -9,8 +9,9 @@
 # Environment:
 #   BUILD_COMMIT          full SHA to build; must be on GitHub (default: HEAD)
 #   BUILD_BRANCH          branch name for the build-info file (default: current)
-#   BUILD_VARIANTS        image variants to build, in this order (#23, #52;
-#                         default "green blue red-app red-boot", make
+#   BUILD_VARIANTS        image variants to build, in this order (#23, #52, #54;
+#                         default "green blue red-app-init red-app-run
+#                         red-boot", make
 #                         build-remote: VARIANTS)
 #   AWS_ARTIFACTS_BUCKET  artifacts bucket (repository variable)
 #   AWS_REGION            default eu-north-1
@@ -39,11 +40,11 @@ branch=${BUILD_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}
 run_url=""
 [[ -n ${GITHUB_RUN_ID:-} ]] && run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "BUILD_COMMIT must be a full commit SHA, not '$commit'." >&2; exit 2; }
-read -ra variant_list <<<"${BUILD_VARIANTS:-green blue red-app red-boot}"
+read -ra variant_list <<<"${BUILD_VARIANTS:-green blue red-app-init red-app-run red-boot}"
 variants="${variant_list[*]}" # one space between names
-v='(green|blue|red-app|red-boot)'
+v='(green|blue|red-app-init|red-app-run|red-boot)'
 [[ $variants =~ ^$v( $v)*$ ]] \
-  || { echo "BUILD_VARIANTS must name green, blue, red-app or red-boot, not '$variants'." >&2; exit 2; }
+  || { echo "BUILD_VARIANTS must name green, blue, red-app-init, red-app-run or red-boot, not '$variants'." >&2; exit 2; }
 stamp=$("$(dirname "$0")/build-stamp.sh" "$commit" "$kind")
 
 # Allowed by the build roles (bootstrap: build_instance_types), cheapest
