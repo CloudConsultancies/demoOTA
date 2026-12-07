@@ -1,5 +1,5 @@
 [Unit]
-Description=demoOTA web app (image colour, version, active slot, uptime)
+Description=demoOTA web app (image colour, version, active slot, uptime, diagnostics)
 Documentation=https://github.com/CloudConsultancies/demoOTA/tree/main/app
 
 [Service]
@@ -14,7 +14,9 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 
-# It only reads /etc/demo-ota/image, /proc/cmdline and /proc/uptime.
+# It only reads: /etc/demo-ota/image, /proc/cmdline, /proc/uptime and,
+# for /diag, /proc/self/mountinfo, /sys/block, /boot/uboot.env and
+# /data/central.raucs. ProtectSystem=strict keeps all of them readable.
 # Not ProcSubset=pid: that would hide /proc/cmdline and /proc/uptime.
 ProtectSystem=strict
 ProtectHome=yes

@@ -1,6 +1,6 @@
-SUMMARY = "demoOTA web app: image colour, version, commit, active slot and uptime"
+SUMMARY = "demoOTA web app: image colour, version, commit, active slot, uptime and diagnostics"
 DESCRIPTION = "HTTP service on port 80: a page in the image colour and the \
-same values as JSON at /status. Source: app/ of the demoOTA repository."
+same values as JSON at /status, read-only diagnostics at /diag. Source: app/ of the demoOTA repository."
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
