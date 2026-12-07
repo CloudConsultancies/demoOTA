@@ -169,10 +169,15 @@ Devices get their identity through **AWS IoT fleet provisioning by claim**:
    leaves the device.** Key and certificate are kept in the data partition, so they
    survive every update and rollback.
 3. The agent calls `RegisterThing` with the Pi's serial number.
-4. The provisioning template creates the thing, attaches the device policy (the
-   device's own topics, jobs and shadow only) and adds the thing to a thing group.
-5. A **pre-provisioning hook** allows only serial numbers on an allow-list, so the
-   claim certificate alone cannot register unknown devices.
+4. The provisioning template creates the thing `demo-ota-<serial number>`, attaches
+   the device policy (the device's own topics, jobs and shadow only) and adds the
+   thing to `demo-ota-fleet` and to its role group, `demo-ota-canary` or
+   `demo-ota-regular`.
+5. A **pre-provisioning hook** allows only serial numbers on an allow-list
+   ([fleet/devices.txt](fleet/devices.txt), with each device's role), so the claim
+   certificate alone cannot register unknown devices.
+
+The AWS side is the Terraform stack [infra/fleet](infra/fleet/README.md).
 
 A **re-flashed Pi** has lost its key, so it provisions again with the claim
 certificate. The pre-provisioning hook sees that its serial number is already a thing
