@@ -324,7 +324,7 @@ cve_summary_of() { echo "$1/$(out_name "$1-cve-summary").md"; }
 # green only: .wic.xz and .wic.bmap, one base, so bmaptool finds the map.
 # Without the fleet's Wi-Fi, which the builder never sees: kept apart under
 # no-wifi/, and the name says so (CI publishes the card with Wi-Fi,
-# scripts/sdcard-wifi.sh)
+# scripts/sdcard-data.sh)
 sdcard_of() { echo "$1/no-wifi/$(out_name "$1-sdcard-NO-WIFI")"; }
 # Signed with the throwaway key only: kept apart under unsigned/, and the
 # name says so when the file travels without its folder
