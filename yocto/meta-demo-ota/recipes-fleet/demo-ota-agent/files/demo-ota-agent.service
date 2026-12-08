@@ -2,14 +2,17 @@
 # Without an identity in /data/fleet it provisions the device with the
 # claim certificate CI wrote there; with one it connects as its thing. Its
 # state is in /run/demo-ota-agent/status.json, shown by the web app at
-# /diag. It retries by itself, so it starts as soon as networking is set
-# up and doesn't wait for a connection: no network, no clock sync yet is
-# one more retry. Not network-online.target: systemd-networkd-wait-online
+# /diag. Connected, it carries out IoT jobs: download the bundle into
+# /data/demo-ota-agent, rauc install, reboot, report the result after the
+# health check (docs/fleet-jobs.md). It retries by itself, so it starts
+# as soon as networking is set up and doesn't wait for a connection: no
+# network, no clock sync yet is one more retry. Not network-online.target: systemd-networkd-wait-online
 # waits for every link, and with Ethernet unplugged that is its 2-minute
 # timeout (#72).
 [Unit]
-Description=demoOTA device agent (AWS IoT: provisioning by claim)
+Description=demoOTA device agent (AWS IoT: provisioning by claim, update jobs)
 Documentation=https://github.com/CloudConsultancies/demoOTA/blob/main/docs/provisioning.md
+Documentation=https://github.com/CloudConsultancies/demoOTA/blob/main/docs/fleet-jobs.md
 After=network.target
 RequiresMountsFor=/data
 
@@ -21,11 +24,13 @@ RuntimeDirectory=demo-ota-agent
 RuntimeDirectoryMode=0755
 
 # Root: it reads the claim key (0600) and writes the device key in
-# /data/fleet, the only place it writes besides its status file. The "-":
-# a card without the fleet files (not written by CI) still starts it, and
-# it reports what is missing.
+# /data/fleet, and runs rauc install and systemctl reboot (both over
+# D-Bus: the RAUC service writes the slot). It writes only there, in
+# /data/demo-ota-agent (tmpfiles.d/demo-ota-agent.conf creates it) and its
+# status file. The "-": a card without the fleet files (not written by CI)
+# still starts it, and it reports what is missing.
 ProtectSystem=strict
-ReadWritePaths=-/data/fleet
+ReadWritePaths=-/data/fleet -/data/demo-ota-agent
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
