@@ -121,7 +121,7 @@ make fleet-github-vars            # repository variables (below), after the firs
 | `FLEET_IOT_ENDPOINT` | the account's IoT data endpoint (ATS) | the device agent, through the SD card image ([docs/provisioning.md](../../docs/provisioning.md)) |
 | `FLEET_PROVISIONING_TEMPLATE` | `demo-ota-claim` | the device agent, through the SD card image |
 | `FLEET_CLAIM_CERT` | the claim certificate (PEM) | the SD card image, with `FLEET_CLAIM_KEY` |
-| `FLEET_JOBS_PRESIGN_ROLE_ARN` | `demo-ota-jobs-presign` | rollout jobs (#74) |
+| `FLEET_JOBS_PRESIGN_ROLE_ARN` | `demo-ota-jobs-presign` | rollout jobs (#75): the `presignedUrlConfig` of an install job ([docs/fleet-jobs.md](../../docs/fleet-jobs.md#install)) |
 
 The bootstrap must allow the stack first: run `make bootstrap-plan`,
 `make bootstrap-validate` and `make bootstrap-apply` once with this
@@ -176,4 +176,5 @@ asks again.
 The usage assumptions for Infracost are in [infracost-usage.yml](infracost-usage.yml).
 Connection minutes and MQTT messages are billed when devices connect
 (about $0.01 a month for three devices, [docs/provisioning.md](../../docs/provisioning.md#cost));
-shadow and jobs come with #74.
+shadow and job messages are about ten per device and job, well under
+$0.01 per demo ([docs/fleet-jobs.md](../../docs/fleet-jobs.md#cost)).
