@@ -93,8 +93,10 @@ Canonical's AMI IDs), which the data deny below exempts for the plan
 and apply roles, and IoT certificates (infra/fleet). Certificates have
 IDs, not names, and take no tags, so the scope allows the certificate
 actions on every certificate of the account (`cert/*`), and
-`iot:CreateCertificateFromCsr`, `iot:ListAttachedPolicies` and
-`iot:DescribeEndpoint` on `*` (IAM gives them no resource type).
+`iot:RegisterThing` (the fleet's provisioning role runs the provisioning
+template with it), `iot:CreateCertificateFromCsr`,
+`iot:ListAttachedPolicies` and `iot:DescribeEndpoint` on `*` (IAM gives
+them no resource type).
 demoKubernetesCluster has no IoT certificates.
 
 Known gap: an **untagged** resource of another project in a service that
