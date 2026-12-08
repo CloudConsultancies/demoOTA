@@ -2,13 +2,15 @@
 # Without an identity in /data/fleet it provisions the device with the
 # claim certificate CI wrote there; with one it connects as its thing. Its
 # state is in /run/demo-ota-agent/status.json, shown by the web app at
-# /diag. It retries by itself, so it also starts when the network is not
-# up yet (no network, no clock sync: one more retry).
+# /diag. It retries by itself, so it starts as soon as networking is set
+# up and doesn't wait for a connection: no network, no clock sync yet is
+# one more retry. Not network-online.target: systemd-networkd-wait-online
+# waits for every link, and with Ethernet unplugged that is its 2-minute
+# timeout (#72).
 [Unit]
 Description=demoOTA device agent (AWS IoT: provisioning by claim)
 Documentation=https://github.com/CloudConsultancies/demoOTA/blob/main/docs/provisioning.md
-Wants=network-online.target
-After=network-online.target time-sync.target
+After=network.target
 RequiresMountsFor=/data
 
 [Service]

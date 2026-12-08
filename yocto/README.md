@@ -64,7 +64,8 @@ It checks:
 - the image installs the device agent `demo-ota-agent`, built from `agent/`
   with the module path of `agent/go.mod` from its vendored modules
   (`-mod=vendor`), the license of each listed, its service after
-  `network-online.target` and allowed to write `/data/fleet` only
+  `network.target` (not waiting for `network-online.target`) and allowed
+  to write `/data/fleet` only
 - booting from the SD card slot or USB: meta-rauc-raspberrypi's `boot.cmd.in`
   is still the one ours is based on, the image installs `demo-ota-disk` and
   not `rauc-grow-data-part`, `fstab` and `system.conf` use `/dev/demo-ota/*`,

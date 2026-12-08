@@ -20,7 +20,8 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
 - the device agent demo-ota-agent (#72): in the image and enabled, its
   source is agent/ of this repository, GO_IMPORT is agent/go.mod's module
   path, built from agent/vendor/ (-mod=vendor), the license of every
-  vendored module listed, its service ordered after network-online.target
+  vendored module listed, its service ordered after network.target and
+  not waiting for network-online.target
   and allowed to write /data/fleet only
 - the fleet Wi-Fi demo-ota-wifi: in the image with wpa_supplicant, the
   regulatory database and the Pi 4's firmware; its service reads the
@@ -292,9 +293,9 @@ def check_agent(tinfoil, install):
           "demo-ota-agent enables demo-ota-agent.service")
     with open(local_file(agent, "demo-ota-agent.service")) as f:
         unit = f.read()
-    check(re.search(r"^After=.*\bnetwork-online\.target\b", unit, re.MULTILINE)
-          and re.search(r"^Wants=.*\bnetwork-online\.target\b", unit, re.MULTILINE),
-          "demo-ota-agent.service starts after network-online.target")
+    check(re.search(r"^After=.*\bnetwork\.target\b", unit, re.MULTILINE)
+          and "network-online.target" not in re.sub(r"^#.*$", "", unit, flags=re.MULTILINE),
+          "demo-ota-agent.service starts after network.target, without waiting for network-online.target")
     lines = unit.split()
     check("ProtectSystem=strict" in lines and "ReadWritePaths=-/data/fleet" in lines,
           "demo-ota-agent.service writes /data/fleet only (ProtectSystem=strict)")

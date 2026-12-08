@@ -13,8 +13,9 @@ The AWS side (template, allow-list hook, policies):
 
 ## The first boot, step by step
 
-1. The device agent `demo-ota-agent` starts after the network is up.
-   It finds no identity in `/data/fleet` (no `thing` file).
+1. The device agent `demo-ota-agent` starts once networking is set up
+   (`network.target`); it doesn't wait for a connection, it retries until
+   there is one. It finds no identity in `/data/fleet` (no `thing` file).
 2. It reads the Pi's serial number from `/proc/device-tree/serial-number`
    (16 hex digits) and makes the device key: EC P-256, stored as
    `/data/fleet/device.key` with mode 0600. The same key is used for every
@@ -127,7 +128,7 @@ The Pi has no console, so the agent's state is shown by the web app:
 |---|---|
 | `starting` | reading its configuration |
 | `provisioning` | talking to AWS IoT with the claim certificate |
-| `rejected` | AWS IoT refused, e.g. the serial number is not on the allow-list; `last_error` says why, `next_retry` when it tries again |
+| `rejected` | AWS IoT refused; `last_error` says why, `next_retry` when it tries again. `403 AccessDenied`: the serial number is not on the allow-list (the hook's log has the reason). `400 InvocationError`: the hook failed or took longer than 5 seconds ([infra/fleet/README.md](../infra/fleet/README.md#provisioning-step-by-step)) |
 | `failed` | something else: no `fleet.conf` (a card not written by CI), no network, a TLS error; retrying |
 | `provisioned` | has its identity; `connected` says whether it is connected now |
 
