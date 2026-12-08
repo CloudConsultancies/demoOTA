@@ -174,7 +174,7 @@ Replaced by `meta-demo-ota`:
 | RAUC keyring `ca.cert.pem` | its example CA | our root CA ([docs/signing.md](../docs/signing.md)) |
 | `boot.cmd.in` (U-Boot) | A/B slot selection with boot counting (`BOOT_ORDER`, `BOOT_A_LEFT`, `BOOT_B_LEFT`; 3 tries per slot) on the SD card (`mmc 0`) | the same slot selection, on the disk U-Boot loaded it from (SD card or USB): counters in that disk's `uboot.env`, kernel from its slot, `root=PARTUUID=` ([docs/boot-media.md](../docs/boot-media.md)) |
 | `system.conf` | `compatible=<MACHINE>` | `compatible=demo-ota-rpi4` (`demo-ota-bundle` carries the same string), slots A/B on `/dev/demo-ota/rootfs-a`/`-b`, `resize=true` |
-| Partition layout (wks) | boot, A, B, data p5 (100 MB), `/home` p6 that grows | `demo-ota-sdimage.wks.in`: boot p1, rootfs A p2 and B p3 (1 GiB each, fixed, so later larger images fit), data p4 |
+| Partition layout (wks) | boot, A, B, data p5 (100 MB), `/home` p6 that grows | `demo-ota-sdimage.wks.in`: boot p1, rootfs A p2 and B p3 (fixed size, so later larger images fit), data p4 |
 | `fstab` | data p5, `/home` p6 | `/dev/demo-ota/boot` and `/dev/demo-ota/data` (p4) with `x-systemd.growfs`, no `/home` |
 | Growing the data partition | `rauc-grow-data-partition.service`: grows p5 and p6 | `demo-ota-disk-setup.service` (`demo-ota-disk`): first boot only, new disk identifier, p4 to the end of the disk |
 | udev mount ignore list | p1 to p3 of the SD card | every SD card and USB drive (fstab mounts what is needed) |
@@ -439,15 +439,17 @@ updating`, in `do_cve_check`).
 ## Partition layout
 
 The disk (SD card or USB drive, msdos partition table) has four primary
-partitions:
+partitions. Their sizes are in
+[`demo-ota-sdimage.wks.in`](meta-demo-ota/wic/demo-ota-sdimage.wks.in); what
+they mean for the card is in README, [Device image](../README.md#device-image).
 
-1. **boot** (vfat, 100 MB): firmware, U-Boot, `boot.scr`, device trees and
+1. **boot** (vfat): firmware, U-Boot, `boot.scr`, device trees and
    the U-Boot environment `uboot.env` (slot order and boot counters).
-2. **rootfs A** (ext4, 1 GiB, read-only): kernel and root file system.
-3. **rootfs B** (ext4, 1 GiB, read-only): the other slot; an update writes
+2. **rootfs A** (ext4, fixed size, read-only): kernel and root file system.
+3. **rootfs B** (ext4, fixed size, read-only): the other slot; an update writes
    the slot that is not running.
 4. **data** (ext4, persistent, mounted at `/data`): RAUC state now, device
-   identity later. It is 256 MB in the image and grows to the end of the
+   identity later. It is small in the image and grows to the end of the
    disk on first boot (`demo-ota-disk-setup.service`).
 
 U-Boot's `boot.scr` picks the slot from `BOOT_ORDER`, counts down that
