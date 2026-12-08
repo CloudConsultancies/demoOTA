@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"path/filepath"
 	"time"
 )
@@ -32,17 +33,27 @@ func backoff(attempts int) time.Duration {
 type DialFunc func(ctx context.Context, endpoint, clientID string, cert tls.Certificate) (Conn, error)
 
 // Agent provisions the device on its first start and connects with its
-// own identity afterwards.
+// own identity afterwards. Connected, it carries out IoT jobs (jobs.go).
 type Agent struct {
 	Dir        string // fleet directory in the data partition
 	StatusPath string // status file for /diag
 	SerialPath string // /proc/device-tree/serial-number
+	StateDir   string // the agent's state in the data partition: job.json, the download
+	HealthDir  string // demo-ota-health's results, one file per slot
+	ImagePath  string // /etc/demo-ota/image: version and colour
+	Cmdline    string // /proc/cmdline: rauc.slot=
+	BootIDPath string // /proc/sys/kernel/random/boot_id
 	Dial       DialFunc
+	HTTP       *http.Client // downloads the bundles
+	System     System       // rauc install, reboot
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration) error
+	// Wait is Sleep that returns early (true) when wake receives
+	Wait func(ctx context.Context, d time.Duration, wake <-chan struct{}) (bool, error)
 
-	status  Status
-	pending *issuedCert // a certificate waiting for RegisterThing
+	status    Status
+	pending   *issuedCert // a certificate waiting for RegisterThing
+	waitSince time.Time   // since when the agent waits for a health check result
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -53,6 +64,37 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// waitCtx sleeps d, or less if wake receives or ctx ends.
+func waitCtx(ctx context.Context, d time.Duration, wake <-chan struct{}) (bool, error) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return false, nil
+	case <-wake:
+		return true, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (a *Agent) device() (Device, error) {
+	return readDevice(a.ImagePath, a.Cmdline, a.BootIDPath)
+}
+
+// setJob and setPhase change the job in the status file and write it.
+func (a *Agent) setJob(j *JobStatus) {
+	a.status.Job = j
+	a.report()
+}
+
+func (a *Agent) setPhase(phase string) {
+	if a.status.Job != nil && a.status.Job.Phase != phase {
+		a.status.Job.Phase = phase
+		a.report()
 	}
 }
 
@@ -180,24 +222,60 @@ func (a *Agent) provision(ctx context.Context, conf FleetConf, serial string) er
 	return nil
 }
 
-// connect connects with the device's own certificate (never the claim)
-// and keeps the status file up to date until ctx is cancelled. The MQTT
-// client reconnects by itself.
+// connect connects with the device's own certificate (never the claim),
+// reports the device in its shadow and carries out jobs, keeping the
+// status file up to date until ctx is cancelled. The MQTT client
+// reconnects by itself; an error (a request without an answer, for
+// example) closes the connection and Run connects again.
 func (a *Agent) connect(ctx context.Context, conf FleetConf, id *Identity) error {
 	a.status.State = StateProvisioned
 	a.status.Thing = id.Thing
+	dev, err := a.device()
+	if err != nil {
+		return err
+	}
 	conn, err := a.Dial(ctx, conf.Endpoint, id.Thing, id.Cert)
 	if err != nil {
 		return fmt.Errorf("connect as %s: %w", id.Thing, err)
 	}
 	defer conn.Close()
-	log.Printf("connected to %s as %s", conf.Endpoint, id.Thing)
+	log.Printf("connected to %s as %s (%s %s, slot %s)", conf.Endpoint, id.Thing, dev.Colour, dev.Version, dev.Slot)
 	a.status.Attempts, a.status.LastError, a.status.NextRetry = 0, "", ""
+	a.status.Connected = conn.IsConnected()
+	a.report()
+
+	// notify-next: the next job changed. The handler also runs after a
+	// reconnect (nil payload): a notification may have been missed.
+	wake := make(chan struct{}, 1)
+	notify := func([]byte) {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	sctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	err = conn.Subscribe(sctx, notifyNextTopic(id.Thing), notify)
+	cancel()
+	if err != nil {
+		return err
+	}
+	j := &jobs{a: a, conn: conn, thing: id.Thing}
+	j.shadow(ctx, dev, nil)
+
+	ask := true // at start: a job may be waiting
 	for {
-		a.status.Connected = conn.IsConnected()
-		a.report()
-		if err := a.Sleep(ctx, statusEvery); err != nil {
+		if ask, err = j.check(ctx, ask); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return err
 		}
+		a.status.Connected = conn.IsConnected()
+		a.report()
+		woken, err := a.Wait(ctx, statusEvery, wake)
+		if err != nil {
+			return err
+		}
+		ask = ask || woken
 	}
 }

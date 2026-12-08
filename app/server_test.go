@@ -76,7 +76,7 @@ func TestPage(t *testing.T) {
 		"order B A, A 3, B 3",
 		"<td>A good, B good</td>",
 		"<td>passed</td>", // slot A's result of this boot (testdata/health/A)
-		"<td>demo-ota-100000001234abcd, connected</td>", // testdata/agent-status.json
+		"<td>demo-ota-100000001234abcd, connected; last job rollout-blue-1: SUCCEEDED</td>", // testdata/agent-status.json
 		`href="/diag"`,
 	} {
 		if !strings.Contains(body, want) {

@@ -1,8 +1,10 @@
-SUMMARY = "demoOTA device agent: fleet provisioning by claim with AWS IoT"
+SUMMARY = "demoOTA device agent: fleet provisioning by claim and update jobs with AWS IoT"
 DESCRIPTION = "On first boot it makes the device's own key, gets a certificate \
 for it through a CSR and registers the thing demo-ota-<serial number> with \
 the claim certificate CI wrote into /data/fleet; afterwards it connects with \
-that identity. Source: agent/ of the demoOTA repository. See docs/provisioning.md."
+that identity and carries out IoT jobs (rauc install, reboot, result after the \
+health check). Source: agent/ of the demoOTA repository. See \
+docs/provisioning.md and docs/fleet-jobs.md."
 # The agent itself (MIT) and its vendored dependencies: paho.mqtt.golang
 # (EPL-2.0 or EDL-1.0, which is BSD-3-Clause), gorilla/websocket
 # (BSD-2-Clause), golang.org/x/net and x/sync (BSD-3-Clause)
@@ -22,6 +24,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../..:"
 SRC_URI = "file://agent;subdir=go/src/github.com/CloudConsultancies/demoOTA \
            file://demo-ota-agent.service \
+           file://demo-ota-agent.conf \
           "
 S = "${WORKDIR}/go"
 
@@ -32,6 +35,9 @@ GO_IMPORT = "github.com/CloudConsultancies/demoOTA/agent"
 GOBUILDFLAGS:append = " -mod=vendor"
 inherit go-mod systemd
 
+# Jobs run rauc install and systemctl reboot
+RDEPENDS:${PN} += "rauc"
+
 SYSTEMD_SERVICE:${PN} = "demo-ota-agent.service"
 
 do_install:append() {
@@ -40,4 +46,9 @@ do_install:append() {
 
     install -d ${D}${systemd_system_unitdir}
     install -m 0644 ${WORKDIR}/demo-ota-agent.service ${D}${systemd_system_unitdir}/
+
+    install -d ${D}${nonarch_libdir}/tmpfiles.d
+    install -m 0644 ${WORKDIR}/demo-ota-agent.conf ${D}${nonarch_libdir}/tmpfiles.d/
 }
+
+FILES:${PN} += "${nonarch_libdir}/tmpfiles.d/demo-ota-agent.conf"

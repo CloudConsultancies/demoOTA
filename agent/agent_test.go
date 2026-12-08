@@ -15,6 +15,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,14 @@ type fakeIoT struct {
 	csrs     int
 	tokens   map[string]bool // tokens issued and not used yet
 	failDial error
+
+	// IoT Jobs and the shadow (jobs_test.go)
+	subs    map[string]func([]byte)
+	jobs    []*fakeJob
+	updates []jobUpdate
+	shadows []Reported
+	// Requests to topics with this suffix get no answer
+	silent string
 }
 
 type dial struct {
@@ -67,7 +76,7 @@ func newFakeIoT(t *testing.T, allowed ...string) *fakeIoT {
 		t.Fatal(err)
 	}
 	ca, _ := x509.ParseCertificate(der)
-	f := &fakeIoT{t: t, ca: ca, caKey: key, allowed: map[string]bool{}, tokens: map[string]bool{}}
+	f := &fakeIoT{t: t, ca: ca, caKey: key, allowed: map[string]bool{}, tokens: map[string]bool{}, subs: map[string]func([]byte){}}
 	for _, s := range allowed {
 		f.allowed[s] = true
 	}
@@ -110,9 +119,20 @@ type fakeConn struct{ f *fakeIoT }
 func (c *fakeConn) IsConnected() bool { return true }
 func (c *fakeConn) Close()            {}
 
+func (c *fakeConn) Subscribe(_ context.Context, topic string, h func([]byte)) error {
+	c.f.subs[topic] = h
+	return nil
+}
+
 func (c *fakeConn) Request(_ context.Context, topic string, payload []byte) ([]byte, error) {
 	f := c.f
 	f.payloads = append(f.payloads, payload)
+	if f.silent != "" && strings.HasSuffix(topic, f.silent) {
+		return nil, errors.New(topic + ": no answer")
+	}
+	if strings.HasPrefix(topic, "$aws/things/") {
+		return f.thingRequest(topic, payload)
+	}
 	switch topic {
 	case csrTopic:
 		var req struct {
@@ -142,21 +162,35 @@ func (c *fakeConn) Request(_ context.Context, topic string, payload []byte) ([]b
 	return nil, nil
 }
 
-// fixture: a data partition as CI writes it, and a serial number file
+// fixture: a data partition as CI writes it, a serial number file, and
+// the running system (image file, kernel command line, boot ID) of a
+// device running green in slot A
 type fixture struct {
-	dir, status, serial string
-	claim               *x509.Certificate
+	dir, status, serial  string
+	state, health        string
+	image, cmdline, boot string
+	claim                *x509.Certificate
+	sys                  *fakeSystem
+	http                 *http.Client
 }
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	root := t.TempDir()
 	fx := fixture{
-		dir:    filepath.Join(root, "fleet"),
-		status: filepath.Join(root, "run", "status.json"),
-		serial: filepath.Join(root, "serial-number"),
+		dir:     filepath.Join(root, "fleet"),
+		status:  filepath.Join(root, "run", "status.json"),
+		serial:  filepath.Join(root, "serial-number"),
+		state:   filepath.Join(root, "data", "demo-ota-agent"),
+		health:  filepath.Join(root, "data", "demo-ota-health"),
+		image:   filepath.Join(root, "image"),
+		cmdline: filepath.Join(root, "cmdline"),
+		boot:    filepath.Join(root, "boot_id"),
+		sys:     &fakeSystem{},
 	}
 	os.MkdirAll(fx.dir, 0o755)
+	os.MkdirAll(fx.health, 0o755)
+	fx.boots(t, "A", greenVersion, "boot-1")
 	os.WriteFile(fx.serial, []byte(testSerial+"\x00"), 0o444)
 	os.WriteFile(filepath.Join(fx.dir, confFile), []byte("# CI\nENDPOINT="+testEndpoint+"\nTEMPLATE="+testTemplate+"\n"), 0o644)
 
@@ -196,12 +230,30 @@ func (c *clock) Sleep(ctx context.Context, d time.Duration) error {
 	return nil
 }
 
+// Wait is Sleep, then takes a wake-up if one is there: the tests send
+// them from onWake
+func (c *clock) Wait(ctx context.Context, d time.Duration, wake <-chan struct{}) (bool, error) {
+	if err := c.Sleep(ctx, d); err != nil {
+		return false, err
+	}
+	select {
+	case <-wake:
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 func run(t *testing.T, fx fixture, iot *fakeIoT, sleeps int, onWake func(int)) (*Agent, *clock) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := &clock{now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC), stopAt: sleeps, cancel: cancel, onWake: onWake}
-	a := &Agent{Dir: fx.dir, StatusPath: fx.status, SerialPath: fx.serial, Dial: iot.Dial, Now: c.Now, Sleep: c.Sleep}
+	a := &Agent{
+		Dir: fx.dir, StatusPath: fx.status, SerialPath: fx.serial,
+		StateDir: fx.state, HealthDir: fx.health, ImagePath: fx.image, Cmdline: fx.cmdline, BootIDPath: fx.boot,
+		Dial: iot.Dial, HTTP: fx.http, System: fx.sys, Now: c.Now, Sleep: c.Sleep, Wait: c.Wait,
+	}
 	if err := a.Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run: %v", err)
 	}

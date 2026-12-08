@@ -251,6 +251,9 @@ func TestAgentStatus(t *testing.T) {
 		a.Serial != "100000001234abcd" || !a.Connected {
 		t.Fatalf("agent: %+v", a)
 	}
+	if j := d.Agent.Job; j == nil || j.ID != "rollout-blue-1" || j.Result != "SUCCEEDED" || j.ToVersion != "2026.12.02+abc1234.blue" {
+		t.Errorf("agent job: %+v", j)
+	}
 
 	p := testDiagPaths()
 	p.agent = "testdata/missing"
@@ -268,6 +271,10 @@ func TestAgentStatus(t *testing.T) {
 		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", LastError: "no route"}, "demo-ota-1, not connected"},
 		{&AgentStatus{State: "rejected", LastError: "403 AccessDenied"}, "rejected: 403 AccessDenied"},
 		{&AgentStatus{State: "provisioning"}, "provisioning"},
+		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", Connected: true, Job: &AgentJob{ID: "j1", Phase: "downloading"}},
+			"demo-ota-1, connected; job j1: downloading"},
+		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", Connected: true, Job: &AgentJob{ID: "j1", Phase: "done", Result: "FAILED"}},
+			"demo-ota-1, connected; last job j1: FAILED"},
 	} {
 		if got := agentSummary(c.s); got != c.want {
 			t.Errorf("agentSummary(%+v) = %q, want %q", c.s, got, c.want)

@@ -22,7 +22,8 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   path, built from agent/vendor/ (-mod=vendor), the license of every
   vendored module listed, its service ordered after network.target and
   not waiting for network-online.target
-  and allowed to write /data/fleet only
+  and allowed to write /data/fleet and /data/demo-ota-agent only (#74),
+  the latter created by its tmpfiles.d entry
 - the fleet Wi-Fi demo-ota-wifi: in the image with wpa_supplicant, the
   regulatory database and the Pi 4's firmware; its service reads the
   config from /data/network/ and its .network brings up wlan0 by DHCP
@@ -296,9 +297,15 @@ def check_agent(tinfoil, install):
     check(re.search(r"^After=.*\bnetwork\.target\b", unit, re.MULTILINE)
           and "network-online.target" not in re.sub(r"^#.*$", "", unit, flags=re.MULTILINE),
           "demo-ota-agent.service starts after network.target, without waiting for network-online.target")
-    lines = unit.split()
-    check("ProtectSystem=strict" in lines and "ReadWritePaths=-/data/fleet" in lines,
-          "demo-ota-agent.service writes /data/fleet only (ProtectSystem=strict)")
+    rw = re.findall(r"^ReadWritePaths=(.*)$", unit, re.MULTILINE)
+    check(re.search(r"^ProtectSystem=strict$", unit, re.MULTILINE)
+          and [p.split() for p in rw] == [["-/data/fleet", "-/data/demo-ota-agent"]],
+          "demo-ota-agent.service writes /data/fleet and /data/demo-ota-agent only (ProtectSystem=strict)")
+    with open(local_file(agent, "demo-ota-agent.conf")) as f:
+        tmpfiles = re.sub(r"^#.*$", "", f.read(), flags=re.MULTILINE).split()
+    check(tmpfiles[:2] == ["d", "/data/demo-ota-agent"]
+          and "tmpfiles.d/demo-ota-agent.conf" in agent.getVar("FILES:demo-ota-agent"),
+          "demo-ota-agent installs a tmpfiles.d entry that creates /data/demo-ota-agent")
 
 
 def check_health(tinfoil, image, install):

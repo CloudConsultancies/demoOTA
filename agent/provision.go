@@ -28,6 +28,9 @@ type Conn interface {
 	// Request publishes payload to topic and returns the payload of the
 	// reply on topic/accepted, or a *Rejected for topic/rejected.
 	Request(ctx context.Context, topic string, payload []byte) ([]byte, error)
+	// Subscribe calls h with the payload of every message on topic, and
+	// with nil after every reconnect (a message may have been missed).
+	Subscribe(ctx context.Context, topic string, h func(payload []byte)) error
 	IsConnected() bool
 	Close()
 }

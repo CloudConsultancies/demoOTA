@@ -40,7 +40,7 @@ the network. Read-only, and nothing in it is secret: the Wi-Fi config in
 | `slot_boot_status` | `good` or `bad` for slots A and B, by RAUC's rule for U-Boot: good if the slot is in `BOOT_ORDER` and has tries left (what `rauc status` shows) | `/boot/uboot.env` |
 | `health_check` | the [health check](../docs/boot-media.md#health-check) of the booted slot in this boot: `not started`, `waiting`, `passed` or `failed`; left out without `rauc.slot=` | `/data/demo-ota-health/<slot>`, `/proc/sys/kernel/random/boot_id` |
 | `health_checks` | the last result of each slot's health check (state, reason, time, wait, `this_boot`), also from earlier boots: after a fallback, why the other slot failed | `/data/demo-ota-health/A` and `B` |
-| `agent` | the [device agent](../docs/provisioning.md)'s state: `state` (`starting`, `provisioning`, `rejected`, `failed`, `provisioned`), the Pi's `serial`, the `thing` name once provisioned, `connected`, the `last_error` and `next_retry` while it retries; `null` if the agent isn't running | `/run/demo-ota-agent/status.json`, written by the agent |
+| `agent` | the [device agent](../docs/provisioning.md)'s state: `state` (`starting`, `provisioning`, `rejected`, `failed`, `provisioned`), the Pi's `serial`, the `thing` name once provisioned, `connected`, the `last_error` and `next_retry` while it retries, and its current or last update `job` (id, versions, phase, result, reason; [docs/fleet-jobs.md](../docs/fleet-jobs.md)); `null` if the agent isn't running | `/run/demo-ota-agent/status.json`, written by the agent |
 | `errors` | what couldn't be read; the other fields are still filled | |
 
 The diagnostics are read for every request, and they never stop the app:

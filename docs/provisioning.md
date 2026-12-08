@@ -47,7 +47,8 @@ one hour), and asks for a new certificate only after that, or when AWS
 rejects the token. The Pi has no battery-backed clock, so a TLS failure
 before the clock is synced is just another retry.
 
-Rollouts (IoT Jobs, `rauc install`) are added to the agent in #74.
+Connected, the agent carries out update jobs (IoT Jobs, `rauc install`,
+the result after the health check): [fleet-jobs.md](fleet-jobs.md).
 
 ## Where each file lives
 
@@ -100,7 +101,8 @@ The values come from the fleet stack: `make fleet-claim-github-secret` and
 ## On the device
 
 `demo-ota-agent.service` ([recipe](../yocto/meta-demo-ota/recipes-fleet/demo-ota-agent/demo-ota-agent.bb))
-runs `/usr/bin/demo-ota-agent` as root. It may write `/data/fleet` only,
+runs `/usr/bin/demo-ota-agent` as root. It may write `/data/fleet` and,
+for update jobs, `/data/demo-ota-agent` ([fleet-jobs.md](fleet-jobs.md#on-the-device)),
 and restarts if it stops. The source is [agent/](../agent/), in Go. Its
 dependency, `paho.mqtt.golang`, is vendored in `agent/vendor/` because
 bitbake allows no download while compiling (`make agent-vendor` updates
@@ -131,6 +133,10 @@ The Pi has no console, so the agent's state is shown by the web app:
 | `rejected` | AWS IoT refused; `last_error` says why, `next_retry` when it tries again. `403 AccessDenied`: the serial number is not on the allow-list (the hook's log has the reason). `400 InvocationError`: the hook failed or took longer than 5 seconds ([infra/fleet/README.md](../infra/fleet/README.md#provisioning-step-by-step)) |
 | `failed` | something else: no `fleet.conf` (a card not written by CI), no network, a TLS error; retrying |
 | `provisioned` | has its identity; `connected` says whether it is connected now |
+
+Once the device has had an update job, `agent.job` shows it
+([fleet-jobs.md](fleet-jobs.md#on-the-device)), and the Fleet row adds
+`; job <id>: <phase>` or `; last job <id>: SUCCEEDED` (or `FAILED`).
 
 `agent` is `null`, with an entry in `errors`, while the agent is not
 running.

@@ -159,6 +159,8 @@ for a thing group; a small agent on each device receives the job, runs
   result.
 - **The price:** we write the device agent ourselves, in Go, and the fleet status is
   shown in workflow summaries instead of a web UI.
+- **Job document and results:** what a job holds, what the agent does with it and
+  what it reports: [docs/fleet-jobs.md](docs/fleet-jobs.md).
 
 Considered and rejected: **Eclipse hawkBit**. It is open source and built for fleets,
 with a web UI, rollout groups with error thresholds and a ready-made RAUC client. But
@@ -269,7 +271,7 @@ The Pis are the only always-on devices.
 infra/       Terraform: AWS bootstrap, build host, fleet backend
 yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red-app-init, red-app-run, red-boot)
 app/         demo web application (Go)
-agent/       device agent (Go): provisioning by claim, later IoT Jobs
+agent/       device agent (Go): provisioning by claim, IoT update jobs
 fleet/       device provisioning, rollout and rollback helpers
 scenarios/   one directory per demo scenario: runbook + script
 scripts/     helpers called by the Makefile

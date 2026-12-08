@@ -29,7 +29,23 @@ type Status struct {
 	// Failed attempts in a row, and when the next one starts (UTC)
 	Attempts  int    `json:"attempts"`
 	NextRetry string `json:"next_retry,omitempty"`
-	Updated   string `json:"updated"`
+	// The job being carried out, or the last one since the agent started
+	// (#74); none before the first job
+	Job     *JobStatus `json:"job,omitempty"`
+	Updated string     `json:"updated"`
+}
+
+// JobStatus is the current or last IoT job in the status file
+type JobStatus struct {
+	ID          string `json:"id"`
+	Operation   string `json:"operation,omitempty"` // install or rollback
+	FromVersion string `json:"from_version,omitempty"`
+	ToVersion   string `json:"to_version,omitempty"`
+	// downloading, installing, rebooting, waiting for the health check, done
+	Phase string `json:"phase,omitempty"`
+	// SUCCEEDED or FAILED once done, with the reason
+	Result string `json:"result,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // writeStatus replaces the status file. The web app runs as another
