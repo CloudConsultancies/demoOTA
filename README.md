@@ -86,6 +86,15 @@ particular fleet backend: a small agent on the device drives it
 - **SD card slot or USB drive:** the same image boots from both, and the device uses
   only the disk it booted from, even with both plugged in. See
   [docs/boot-media.md](docs/boot-media.md).
+- **Hardware: SD card.** The image needs about 2.4 GiB: boot 100 MiB, rootfs A and
+  rootfs B 1 GiB each (fixed size), data 256 MiB. On the first boot, data grows to
+  fill the card (`demo-ota-disk-setup`). A bigger card gives the rootfs slots no more
+  room; only `/data` grows. The minimum is a 4 GB card; 8 to 32 GB is recommended.
+  64 and 128 GB cards (SDXC) work: the Pi 4 supports them, flashing replaces the
+  card's exFAT format, and the MBR partition table is fine up to 2 TiB. Buy an
+  A1-rated card from a known brand; A2 gives no extra speed on the Pi 4. Layout:
+  [`demo-ota-sdimage.wks.in`](yocto/meta-demo-ota/wic/demo-ota-sdimage.wks.in). For
+  USB drives, see [docs/boot-media.md](docs/boot-media.md).
 - **Boot counting + health check:** a new slot gets a limited number of boot
   attempts. Only after the health check passes is the slot marked good: the web app
   answers and has run without a restart for `DEMO_OTA_HEALTH_WAIT_SECONDS` (60 s).
