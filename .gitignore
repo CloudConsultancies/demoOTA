@@ -16,3 +16,6 @@ plan-summary.md
 # Cost estimate (make cost-estimate): plan JSON, Infracost output, PR comment
 .infracost/
 cost-summary.md
+# Lambda packages zipped by Terraform (infra/fleet: archive_file)
+.build/
+__pycache__/

@@ -87,10 +87,15 @@ It may not:
 
 Later stacks need more than this in some places. They add that here,
 in the bootstrap, so the scope stays reviewable in one place. So far:
-the security group in the default VPC (infra/build), and reading AWS's
+the security group in the default VPC (infra/build), reading AWS's
 public SSM parameters (`arn:aws:ssm:eu-north-1::parameter/aws/service/*`,
 Canonical's AMI IDs), which the data deny below exempts for the plan
-and apply roles.
+and apply roles, and IoT certificates (infra/fleet). Certificates have
+IDs, not names, and take no tags, so the scope allows the certificate
+actions on every certificate of the account (`cert/*`), and
+`iot:CreateCertificateFromCsr`, `iot:ListAttachedPolicies` and
+`iot:DescribeEndpoint` on `*` (IAM gives them no resource type).
+demoKubernetesCluster has no IoT certificates.
 
 Known gap: an **untagged** resource of another project in a service that
 has no names in its ARNs and is not covered by the tag denies (for

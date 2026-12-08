@@ -109,7 +109,7 @@ PLAN_SUMMARY       = $(INFRA_DIR)/plan-summary.md
 COST_SUMMARY       = $(INFRA_DIR)/cost-summary.md
 
 .PHONY: infra-init
-infra-init: ## terraform init of STACK (storage, build; default: storage) with the S3 backend
+infra-init: ## terraform init of STACK (storage, build, fleet; default: storage) with the S3 backend
 	$(INFRA_TF) init -input=false -backend-config="bucket=$(AWS_TFSTATE_BUCKET)"
 
 # Saves the plan (tfplan, git-ignored) and a Markdown summary of it
@@ -183,6 +183,35 @@ storage-github-vars: ## Store the storage bucket names as GitHub repository vari
 storage-destroy-cache: ## Destroy the cache bucket and its contents (asks first)
 	$(STORAGE_TF) init -input=false -backend-config="bucket=$(TFSTATE_BUCKET)" >/dev/null
 	$(STORAGE_TF) destroy -target=aws_s3_bucket.cache
+
+# --- Fleet stack (infra/fleet): steps a human runs locally -----------------
+# The claim key lives outside the repo, in FLEET_DIR (default
+# ~/.demo-ota-fleet); only its CSR (fleet/claim.csr) is committed. See
+# infra/fleet/README.md.
+FLEET_ENV = AWS_PROFILE=$(BOOTSTRAP_PROFILE) TFSTATE_BUCKET=$(TFSTATE_BUCKET)
+
+.PHONY: fleet-claim-init
+fleet-claim-init: ## Create the claim key (FLEET_DIR) and its CSR fleet/claim.csr (once; commit the CSR)
+	scripts/fleet.sh claim-init
+
+.PHONY: fleet-claim-github-secret
+fleet-claim-github-secret: ## Store the claim key as the FLEET_CLAIM_KEY secret
+	scripts/fleet.sh claim-github-secret
+
+.PHONY: fleet-github-vars
+fleet-github-vars: ## Store the fleet outputs (IoT endpoint, claim certificate, ...) as GitHub repository variables
+	$(FLEET_ENV) scripts/fleet.sh github-vars
+
+# Teardown: things and device certificates come from provisioning, not
+# from Terraform, and hold the device policy; they go first (asks first)
+.PHONY: fleet-destroy
+fleet-destroy: ## Remove the provisioned devices, then destroy infra/fleet (asks first)
+	$(FLEET_ENV) scripts/fleet.sh destroy
+
+# The pre-provisioning hook with a fake IoT client: no AWS
+.PHONY: fleet-hook-test
+fleet-hook-test: ## Unit tests of the pre-provisioning hook (allow-list, roles, revoking older certificates)
+	cd infra/fleet/hook && python3 -B -m unittest -v test_hook
 
 # --- Signing PKI for RAUC bundles (a human runs these locally) --------------
 # The PKI lives outside the repo, in PKI_DIR (default ~/.demo-ota-pki);
@@ -445,7 +474,7 @@ app-run: ## Run the web app locally on APP_ADDR with the sample values in app/te
 # Own data directory (.terraform-check, git-ignored): a stack already
 # initialised with the S3 backend would otherwise need credentials.
 
-TF_STACKS := $(BOOTSTRAP_DIR) infra/storage infra/build
+TF_STACKS := $(BOOTSTRAP_DIR) infra/storage infra/build infra/fleet
 
 .PHONY: tf-check
 tf-check: ## terraform fmt and validate of every stack (offline)

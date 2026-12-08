@@ -248,8 +248,41 @@ data "aws_iam_policy_document" "demo_scope" {
       "events:TagResource", "events:UntagResource",
       "cloudwatch:TagResource", "cloudwatch:UntagResource",
       "iot:TagResource", "iot:UntagResource",
+      "lambda:TagResource", "lambda:UntagResource",
     ]
     not_resources = concat(local.demo_bucket_arns, local.demo_resource_arns)
+  }
+
+  # IoT certificates have IDs, not names, and take no tags. The fleet stack
+  # registers the claim certificate from a CSR; fleet provisioning creates
+  # the device certificates, and the pre-provisioning hook revokes older
+  # ones (infra/fleet). This covers every IoT certificate in the account:
+  # demoKubernetesCluster has none.
+  statement {
+    sid = "IotCertificates"
+    actions = [
+      "iot:DescribeCertificate",
+      "iot:UpdateCertificate",
+      "iot:DeleteCertificate",
+      "iot:AttachPolicy",
+      "iot:DetachPolicy",
+      "iot:AttachThingPrincipal",
+      "iot:DetachThingPrincipal",
+      "iot:ListPrincipalThings",
+      "iot:ListPrincipalPolicies",
+    ]
+    resources = ["arn:aws:iot:${var.region}:${local.account_id}:cert/*"]
+  }
+
+  # IoT actions without a resource type in IAM
+  statement {
+    sid = "IotWithoutResourceType"
+    actions = [
+      "iot:CreateCertificateFromCsr",
+      "iot:ListAttachedPolicies",
+      "iot:DescribeEndpoint",
+    ]
+    resources = ["*"]
   }
 
   # A security group is created in a VPC, and the default VPC carries no
