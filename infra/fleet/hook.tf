@@ -98,7 +98,9 @@ resource "aws_lambda_function" "hook" {
   handler          = "hook.handler"
   filename         = data.archive_file.hook.output_path
   source_code_hash = data.archive_file.hook.output_base64sha256
-  memory_size      = 128
+  # Lambda's CPU share grows with the memory: at 128 MB loading boto3 and
+  # the IoT client did not fit into AWS IoT's 5 seconds (#72)
+  memory_size = 256
   # AWS IoT waits 5 seconds for the hook
   timeout = 5
 

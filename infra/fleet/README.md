@@ -94,6 +94,14 @@ template builds from the role (`demo-ota-<role>`).
 Every decision of the hook is one JSON line in its log group, with the
 result, the serial number, the role and any revoked certificates.
 
+AWS IoT waits at most 5 seconds for the hook; if it doesn't answer in
+time, the device gets `400 InvocationError` ("The provisioning hook was
+not executed successfully"). So the hook creates its IoT client when
+Lambda loads it, not in the call, runs with 256 MB (Lambda's CPU share
+grows with the memory), and its AWS calls time out after 1 s with one
+retry: a slow call shows up as an error in the log. At 128 MB, loading
+boto3 in the call took the whole 5 seconds (#72).
+
 ## What you run once
 
 All locally, by a human. The first two steps are needed only if no
@@ -160,7 +168,7 @@ asks again.
 | Resource | Pricing | Per month (up to 3 devices) |
 |---|---|---|
 | Thing groups, policies, certificates, template, roles | no charge | $0 |
-| Hook (Lambda, arm64, 128 MB) | per request and GB-second | < $0.01 (free tier) |
+| Hook (Lambda, arm64, 256 MB) | per request and GB-second | < $0.01 (free tier) |
 | Hook log group | per GB ingested and stored | < $0.01 |
 
 The usage assumptions for Infracost are in [infracost-usage.yml](infracost-usage.yml).
