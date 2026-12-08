@@ -92,7 +92,9 @@ public SSM parameters (`arn:aws:ssm:eu-north-1::parameter/aws/service/*`,
 Canonical's AMI IDs), which the data deny below exempts for the plan
 and apply roles, and IoT certificates (infra/fleet). Certificates have
 IDs, not names, and take no tags, so the scope allows the certificate
-actions on every certificate of the account (`cert/*`), and
+actions on every certificate of the account (`cert/*`; among them
+`iot:AttachPrincipalPolicy`, the older call fleet provisioning uses to
+attach the device policy), and
 `iot:RegisterThing` (the fleet's provisioning role runs the provisioning
 template with it), `iot:CreateCertificateFromCsr`,
 `iot:ListAttachedPolicies` and `iot:DescribeEndpoint` on `*` (IAM gives

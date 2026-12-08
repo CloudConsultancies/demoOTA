@@ -265,6 +265,7 @@ data "aws_iam_policy_document" "demo_scope" {
       "iot:UpdateCertificate",
       "iot:DeleteCertificate",
       "iot:AttachPolicy",
+      "iot:AttachPrincipalPolicy", # what fleet provisioning uses to attach the device policy
       "iot:DetachPolicy",
       "iot:AttachThingPrincipal",
       "iot:DetachThingPrincipal",
