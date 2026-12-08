@@ -19,3 +19,5 @@ cost-summary.md
 # Lambda packages zipped by Terraform (infra/fleet: archive_file)
 .build/
 __pycache__/
+# Binary of a local go build in agent/
+/agent/agent

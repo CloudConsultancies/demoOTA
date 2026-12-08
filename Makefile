@@ -470,6 +470,23 @@ app-run: ## Run the web app locally on APP_ADDR with the sample values in app/te
 	  -uboot-env testdata/uboot.env -rauc-status testdata/central.raucs \
 	  -health-dir testdata/health -boot-id testdata/boot_id
 
+# --- Device agent (agent/; CI: agent workflow) -------------------------------
+# Go, like the app; the image recipe (demo-ota-agent) builds the same code.
+# The dependencies are vendored (agent/vendor/): bitbake allows no network
+# while compiling. agent-vendor updates them after a change to go.mod;
+# commit the result.
+AGENT_DIR := agent
+
+.PHONY: agent-test
+agent-test: ## Check formatting, vet and run the unit tests of the device agent (vendored dependencies)
+	@unformatted=$$(cd $(AGENT_DIR) && find . -name '*.go' -not -path './vendor/*' -print0 | xargs -0 gofmt -l); \
+	  [ -z "$$unformatted" ] || { echo "Not gofmt-formatted (run gofmt -w):"; echo "$$unformatted"; exit 1; }
+	cd $(AGENT_DIR) && go vet -mod=vendor ./... && go test -mod=vendor -count=1 ./...
+
+.PHONY: agent-vendor
+agent-vendor: ## Tidy agent/go.mod and copy its dependencies into agent/vendor (commit the result)
+	cd $(AGENT_DIR) && GOTOOLCHAIN=local go mod tidy && GOTOOLCHAIN=local go mod vendor
+
 # --- Checks (no cloud access) ----------------------------------------------
 # Own data directory (.terraform-check, git-ignored): a stack already
 # initialised with the S3 backend would otherwise need credentials.
