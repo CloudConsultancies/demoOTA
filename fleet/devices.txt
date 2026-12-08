@@ -13,4 +13,4 @@
 # A change is applied by the Infra workflow on main.
 #
 # Example:
-# 100000004dafefeb canary
+100000004dafefeb canary
