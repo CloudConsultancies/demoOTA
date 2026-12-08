@@ -21,7 +21,9 @@ output "github_variables" {
   value = {
     FLEET_IOT_ENDPOINT          = data.aws_iot_endpoint.data.endpoint_address
     FLEET_PROVISIONING_TEMPLATE = aws_iot_provisioning_template.claim.name
-    FLEET_CLAIM_CERT            = aws_iot_certificate.claim.certificate_pem
+    # The provider marks every certificate PEM sensitive; a certificate is
+    # public, its key is not in this state
+    FLEET_CLAIM_CERT            = nonsensitive(aws_iot_certificate.claim.certificate_pem)
     FLEET_JOBS_PRESIGN_ROLE_ARN = aws_iam_role.jobs_presign.arn
   }
 }
