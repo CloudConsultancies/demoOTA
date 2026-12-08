@@ -5,5 +5,14 @@
   "endpoint": "abc123-ats.iot.eu-north-1.amazonaws.com",
   "connected": true,
   "attempts": 0,
+  "job": {
+    "id": "rollout-blue-1",
+    "operation": "install",
+    "from_version": "2026.12.02+abc1234.green",
+    "to_version": "2026.12.02+abc1234.blue",
+    "phase": "done",
+    "result": "SUCCEEDED",
+    "reason": "slot A passed the health check: the web app answers /status and was not restarted; slot marked good"
+  },
   "updated": "2026-12-08T12:00:00Z"
 }

@@ -1,6 +1,7 @@
 package main
 
-// The device agent's state for /diag and the page (#72). The agent
+// The device agent's state for /diag and the page (#72), with its current
+// or last update job (#74). The agent
 // (agent/ of this repository, a separate program) writes it to
 // /run/demo-ota-agent/status.json; the app only reads it. It holds no
 // secret: no key, no certificate.
@@ -23,7 +24,22 @@ type AgentStatus struct {
 	LastError string `json:"last_error,omitempty"`
 	Attempts  int    `json:"attempts"`
 	NextRetry string `json:"next_retry,omitempty"`
-	Updated   string `json:"updated"`
+	// The job being carried out, or the last one since the agent started
+	Job     *AgentJob `json:"job,omitempty"`
+	Updated string    `json:"updated"`
+}
+
+// AgentJob is the agent's current or last IoT job (JobStatus in
+// agent/status.go; docs/fleet-jobs.md).
+type AgentJob struct {
+	ID          string `json:"id"`
+	Operation   string `json:"operation,omitempty"`
+	FromVersion string `json:"from_version,omitempty"`
+	ToVersion   string `json:"to_version,omitempty"`
+	// downloading, installing, rebooting, waiting for the health check, done
+	Phase  string `json:"phase,omitempty"`
+	Result string `json:"result,omitempty"` // SUCCEEDED or FAILED once done
+	Reason string `json:"reason,omitempty"`
 }
 
 // readAgentStatus reads the status file. The file is missing while the
@@ -41,18 +57,29 @@ func readAgentStatus(path string) (*AgentStatus, error) {
 }
 
 // agentSummary is the page row of the agent, for example
-// "demo-ota-100000001234abcd, connected" or "rejected: ...".
+// "demo-ota-100000001234abcd, connected" or "rejected: ...", followed by
+// its job: "; job rollout-blue-1: downloading" or "; last job
+// rollout-blue-1: SUCCEEDED".
 func agentSummary(s *AgentStatus) string {
+	var row string
 	switch {
 	case s == nil:
 		return "unknown"
 	case s.State == "provisioned" && s.Connected:
-		return s.Thing + ", connected"
+		row = s.Thing + ", connected"
 	case s.State == "provisioned":
-		return s.Thing + ", not connected"
+		row = s.Thing + ", not connected"
 	case s.LastError != "":
-		return s.State + ": " + s.LastError
+		row = s.State + ": " + s.LastError
 	default:
-		return s.State
+		row = s.State
 	}
+	switch j := s.Job; {
+	case j == nil:
+	case j.Result != "":
+		row += "; last job " + j.ID + ": " + j.Result
+	case j.Phase != "":
+		row += "; job " + j.ID + ": " + j.Phase
+	}
+	return row
 }
