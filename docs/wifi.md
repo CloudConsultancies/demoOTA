@@ -43,8 +43,10 @@ target stores:
 | `WIFI_COUNTRY` | variable | regulatory domain, e.g. `DE` (the build uses `DE` if it is not set) |
 
 The values go to `gh` on stdin, never on a command line. Without the two
-secrets the Build workflow fails at its first step (`make wifi-check`),
+secrets the Build workflow fails at its first step (`make sdcard-data-check`),
 before it starts a builder, instead of producing a card without Wi-Fi.
+The same step checks the fleet's provisioning claim, which goes into the
+card the same way ([docs/provisioning.md](provisioning.md)).
 
 ## How the Wi-Fi gets into the card
 
@@ -58,13 +60,15 @@ before it starts a builder, instead of producing a card without Wi-Fi.
 2. The build job on the GitHub runner, for main and branch builds:
    1. `make sdcard-fetch` downloads that card and its block map and checks
       their hashes against the build-info file.
-   2. `make sdcard-wifi` unpacks the card with `bmaptool`, derives the key
+   2. `make sdcard-data` unpacks the card with `bmaptool`, derives the key
       from the passphrase as `wpa_passphrase` does (PBKDF2-HMAC-SHA1,
       salted with the network name) and writes
       `/data/network/wpa_supplicant-wlan0.conf` into partition 4 with
       `debugfs`: owner root, mode `0600`, holding the network name (hex),
-      the derived key (PSK) and the country, not the passphrase. It then
-      checks that:
+      the derived key (PSK) and the country, not the passphrase. In the
+      same pass it writes the fleet's claim into `/data/fleet/`
+      ([docs/provisioning.md](provisioning.md#how-the-claim-gets-into-the-card)).
+      It then checks that:
       - the file is there with that content, owner and mode, and
         `e2fsck` finds the data partition clean;
       - the key is in partition 4 and not in partitions 1 to 3 (boot and
@@ -77,8 +81,9 @@ before it starts a builder, instead of producing a card without Wi-Fi.
       copies.
    3. `make sdcard-upload` uploads
       `green/demo-ota-rpi4-green-sdcard_<stamp>.wic.xz` and `.wic.bmap`,
-      adds them to green's build-info file (hash, the card it was written into, the
-      country; no credentials) and deletes the copy without Wi-Fi.
+      adds them to green's build-info file (hash, the card it was written
+      into, under `sdcard_data` the country and the fleet values; no
+      credentials) and deletes the copy without Wi-Fi.
 
 The new block map matters. In the builder's card the data partition is
 empty, so its map doesn't list the blocks the config now uses, and
@@ -134,8 +139,8 @@ hostname, so they can't be reached by name.
 
 There is no other way: a RAUC update never changes the data partition,
 and cards flashed earlier keep the old network. Reflashing also resets the
-data partition, which will matter once devices hold their identity there
-(Phase 3).
+data partition, and with it the device's identity: the device provisions
+again on its first boot ([docs/provisioning.md](provisioning.md#re-flashing-a-device)).
 
 ## Security
 

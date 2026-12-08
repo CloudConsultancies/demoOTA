@@ -110,9 +110,9 @@ make fleet-github-vars            # repository variables (below), after the firs
 
 | Variable | Value | Used by |
 |---|---|---|
-| `FLEET_IOT_ENDPOINT` | the account's IoT data endpoint (ATS) | the device agent (#72) |
-| `FLEET_PROVISIONING_TEMPLATE` | `demo-ota-claim` | the device agent (#72) |
-| `FLEET_CLAIM_CERT` | the claim certificate (PEM) | the SD card image, with `FLEET_CLAIM_KEY` (#72) |
+| `FLEET_IOT_ENDPOINT` | the account's IoT data endpoint (ATS) | the device agent, through the SD card image ([docs/provisioning.md](../../docs/provisioning.md)) |
+| `FLEET_PROVISIONING_TEMPLATE` | `demo-ota-claim` | the device agent, through the SD card image |
+| `FLEET_CLAIM_CERT` | the claim certificate (PEM) | the SD card image, with `FLEET_CLAIM_KEY` |
 | `FLEET_JOBS_PRESIGN_ROLE_ARN` | `demo-ota-jobs-presign` | rollout jobs (#74) |
 
 The bootstrap must allow the stack first: run `make bootstrap-plan`,
@@ -134,7 +134,9 @@ and merge it; the Infra workflow updates the hook. Terraform refuses the
 file if a line is malformed or a serial number appears twice.
 
 The Pis have no console. To find a new Pi's serial number, let it try
-to provision once. The hook refuses it and logs the serial number:
+to provision once: the web app's `/diag` shows it under `agent.serial`
+([docs/provisioning.md](../../docs/provisioning.md#adding-a-new-pi)). The
+hook refuses it and logs the serial number too:
 
 ```sh
 AWS_PROFILE=demo-k8s aws logs filter-log-events --region eu-north-1 \
@@ -164,5 +166,6 @@ asks again.
 | Hook log group | per GB ingested and stored | < $0.01 |
 
 The usage assumptions for Infracost are in [infracost-usage.yml](infracost-usage.yml).
-MQTT messages, shadow and jobs are billed by #72 and #74 when devices
-connect.
+Connection minutes and MQTT messages are billed when devices connect
+(about $0.01 a month for three devices, [docs/provisioning.md](../../docs/provisioning.md#cost));
+shadow and jobs come with #74.
