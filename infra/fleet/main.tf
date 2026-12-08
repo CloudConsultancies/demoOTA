@@ -191,9 +191,14 @@ data "aws_iam_policy_document" "provisioning" {
       "iot:AttachThingPrincipal",
       "iot:ListPrincipalThings",
       "iot:AttachPolicy",
+      # The template attaches the device policy with the older API
+      # (AttachPrincipalPolicy, ListPolicyPrincipals), as AWS's managed
+      # AWSIoTThingsRegistration allows (#72)
+      "iot:AttachPrincipalPolicy",
       "iot:ListPrincipalPolicies",
       "iot:GetPolicy",
       "iot:ListTargetsForPolicy",
+      "iot:ListPolicyPrincipals",
     ]
     resources = [
       "${local.iot_arn}:thing/${local.thing_prefix}*",
