@@ -1,0 +1,36 @@
+# The demoOTA device agent (demo-ota-agent recipe, docs/provisioning.md).
+# Without an identity in /data/fleet it provisions the device with the
+# claim certificate CI wrote there; with one it connects as its thing. Its
+# state is in /run/demo-ota-agent/status.json, shown by the web app at
+# /diag. It retries by itself, so it also starts when the network is not
+# up yet (no network, no clock sync: one more retry).
+[Unit]
+Description=demoOTA device agent (AWS IoT: provisioning by claim)
+Documentation=https://github.com/CloudConsultancies/demoOTA/blob/main/docs/provisioning.md
+Wants=network-online.target
+After=network-online.target time-sync.target
+RequiresMountsFor=/data
+
+[Service]
+ExecStart=/usr/bin/demo-ota-agent
+Restart=always
+RestartSec=10
+RuntimeDirectory=demo-ota-agent
+RuntimeDirectoryMode=0755
+
+# Root: it reads the claim key (0600) and writes the device key in
+# /data/fleet, the only place it writes besides its status file. The "-":
+# a card without the fleet files (not written by CI) still starts it, and
+# it reports what is missing.
+ProtectSystem=strict
+ReadWritePaths=-/data/fleet
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

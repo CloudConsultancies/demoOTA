@@ -17,6 +17,11 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   rauc-grow-data-part isn't; fstab and system.conf use /dev/demo-ota/*, and
   no file of the layer names a fixed device (mmcblk0, mmc 0) outside comments
   and the wks
+- the device agent demo-ota-agent (#72): in the image and enabled, its
+  source is agent/ of this repository, GO_IMPORT is agent/go.mod's module
+  path, built from agent/vendor/ (-mod=vendor), the license of every
+  vendored module listed, its service ordered after network-online.target
+  and allowed to write /data/fleet only
 - the fleet Wi-Fi demo-ota-wifi: in the image with wpa_supplicant, the
   regulatory database and the Pi 4's firmware; its service reads the
   config from /data/network/ and its .network brings up wlan0 by DHCP
@@ -262,6 +267,39 @@ def check_variant(tinfoil, image, app):
     check("panic=5" in cmdline, "kernel command line has panic=5 (reboot after a panic)")
 
 
+def check_agent(tinfoil, install):
+    """The device agent (#72): built from agent/ and its vendored modules."""
+    check("demo-ota-agent" in install, "demo-ota-image installs demo-ota-agent")
+    agent = tinfoil.parse_recipe("demo-ota-agent")
+    src = local_file(agent, "agent")
+    check(src == os.path.join(os.path.realpath(REPO), "agent"),
+          f"demo-ota-agent: source is agent/ of this repository ({src})")
+    with open(os.path.join(REPO, "agent", "go.mod")) as f:
+        module = next(line.split()[1] for line in f if line.startswith("module "))
+    check(agent.getVar("GO_IMPORT") == module,
+          f"demo-ota-agent: GO_IMPORT is the module path in agent/go.mod ({module})")
+    check("-mod=vendor" in agent.getVar("GOBUILDFLAGS").split(),
+          "demo-ota-agent builds from agent/vendor/ (-mod=vendor): no download in do_compile")
+    # Every vendored module (agent/vendor/modules.txt) has its license
+    # file in LIC_FILES_CHKSUM
+    with open(os.path.join(REPO, "agent", "vendor", "modules.txt")) as f:
+        modules = [line.split()[1] for line in f if line.startswith("# ")]
+    licenses = agent.getVar("LIC_FILES_CHKSUM")
+    missing = [m for m in modules if f"/vendor/{m}/" not in licenses]
+    check(not missing, "demo-ota-agent: LIC_FILES_CHKSUM lists the license of every vendored module "
+          f"(missing: {', '.join(missing) or 'none'})")
+    check(agent.getVar("SYSTEMD_SERVICE:demo-ota-agent") == "demo-ota-agent.service",
+          "demo-ota-agent enables demo-ota-agent.service")
+    with open(local_file(agent, "demo-ota-agent.service")) as f:
+        unit = f.read()
+    check(re.search(r"^After=.*\bnetwork-online\.target\b", unit, re.MULTILINE)
+          and re.search(r"^Wants=.*\bnetwork-online\.target\b", unit, re.MULTILINE),
+          "demo-ota-agent.service starts after network-online.target")
+    lines = unit.split()
+    check("ProtectSystem=strict" in lines and "ReadWritePaths=-/data/fleet" in lines,
+          "demo-ota-agent.service writes /data/fleet only (ProtectSystem=strict)")
+
+
 def check_health(tinfoil, image, install):
     """The health check (#64): only it marks a slot good."""
     check("demo-ota-health" in install, "demo-ota-image installs demo-ota-health")
@@ -387,6 +425,8 @@ with bb.tinfoil.Tinfoil() as tinfoil:
         module = next(line.split()[1] for line in f if line.startswith("module "))
     check(app.getVar("GO_IMPORT") == module,
           f"demo-ota-app: GO_IMPORT is the module path in app/go.mod ({module})")
+
+    check_agent(tinfoil, install)
 
     check("wifi" in features, "distro feature wifi is set")
     for pkg in ("demo-ota-wifi", "linux-firmware-rpidistro-bcm43455"):

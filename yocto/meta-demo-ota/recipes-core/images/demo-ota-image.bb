@@ -31,6 +31,11 @@ IMAGE_INSTALL:append = " demo-ota-app"
 # writes them into the data partition of the SD card image (docs/wifi.md).
 IMAGE_INSTALL:append = " demo-ota-wifi linux-firmware-rpidistro-bcm43455"
 
+# The device agent: provisioning by claim on first boot (#72). The claim
+# certificate is not in the image either: CI writes it into the data
+# partition of the SD card image (docs/provisioning.md).
+IMAGE_INSTALL:append = " demo-ota-agent"
+
 # The kernel lives in each rootfs slot (/boot), not in the boot partition,
 # so an update replaces kernel and rootfs together.
 IMAGE_INSTALL:append = " kernel-image kernel-modules"
