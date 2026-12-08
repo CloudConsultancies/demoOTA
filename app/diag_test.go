@@ -26,6 +26,7 @@ func testDiagPaths() diagPaths {
 		raucStatus: "testdata/central.raucs",
 		healthDir:  "testdata/health",
 		bootID:     "testdata/boot_id",
+		agent:      "testdata/agent-status.json",
 	}
 }
 
@@ -244,6 +245,36 @@ func TestReadDiagMissing(t *testing.T) {
 	}
 }
 
+func TestAgentStatus(t *testing.T) {
+	d := readDiag(testDiagPaths())
+	if a := d.Agent; a == nil || a.State != "provisioned" || a.Thing != "demo-ota-100000001234abcd" ||
+		a.Serial != "100000001234abcd" || !a.Connected {
+		t.Fatalf("agent: %+v", a)
+	}
+
+	p := testDiagPaths()
+	p.agent = "testdata/missing"
+	d = readDiag(p)
+	if d.Agent != nil || len(d.Errors) != 1 || !strings.Contains(d.Errors[0], "is demo-ota-agent running?") {
+		t.Errorf("without a status file: agent %+v, errors %v", d.Agent, d.Errors)
+	}
+
+	for _, c := range []struct {
+		s    *AgentStatus
+		want string
+	}{
+		{nil, "unknown"},
+		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", Connected: true}, "demo-ota-1, connected"},
+		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", LastError: "no route"}, "demo-ota-1, not connected"},
+		{&AgentStatus{State: "rejected", LastError: "403 AccessDenied"}, "rejected: 403 AccessDenied"},
+		{&AgentStatus{State: "provisioning"}, "provisioning"},
+	} {
+		if got := agentSummary(c.s); got != c.want {
+			t.Errorf("agentSummary(%+v) = %q, want %q", c.s, got, c.want)
+		}
+	}
+}
+
 func TestDiagJSON(t *testing.T) {
 	rec := get(t, testServer(), "GET", "/diag")
 	if rec.Code != http.StatusOK {
@@ -257,7 +288,7 @@ func TestDiagJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"cmdline", "root_partuuid", "boot_disk", "data_fills_disk", "disks", "boot_counters", "rauc_status",
-		"slot_boot_status", "health_check", "health_checks", "errors"} {
+		"slot_boot_status", "health_check", "health_checks", "agent", "errors"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("no %q in %v", key, got)
 		}

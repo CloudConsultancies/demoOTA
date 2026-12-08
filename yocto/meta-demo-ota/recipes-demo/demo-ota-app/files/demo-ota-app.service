@@ -17,7 +17,8 @@ NoNewPrivileges=yes
 # It only reads: /etc/demo-ota/image, /proc/cmdline, /proc/uptime and,
 # for /diag, /proc/self/mountinfo, /sys/block, /boot/uboot.env,
 # /data/central.raucs, /data/demo-ota-health/ (written by the health check,
-# demo-ota-health) and /proc/sys/kernel/random/boot_id.
+# demo-ota-health), /proc/sys/kernel/random/boot_id and
+# /run/demo-ota-agent/status.json (written by demo-ota-agent).
 # ProtectSystem=strict keeps all of them readable.
 # Not ProcSubset=pid: that would hide /proc/cmdline and /proc/uptime.
 ProtectSystem=strict
