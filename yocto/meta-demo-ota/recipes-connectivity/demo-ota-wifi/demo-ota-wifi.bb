@@ -1,7 +1,7 @@
 SUMMARY = "demoOTA fleet Wi-Fi: wpa_supplicant on wlan0 with its config in /data/network"
 DESCRIPTION = "Joins the fleet's Wi-Fi at boot. The image holds no credentials: \
 CI writes /data/network/wpa_supplicant-wlan0.conf into the data partition of \
-the SD card image (scripts/sdcard-wifi.sh, docs/wifi.md). Without that file \
+the SD card image (scripts/sdcard-data.sh, docs/wifi.md). Without that file \
 the service doesn't start, and Ethernet works as before."
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"

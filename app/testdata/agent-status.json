@@ -1,0 +1,9 @@
+{
+  "state": "provisioned",
+  "serial": "100000001234abcd",
+  "thing": "demo-ota-100000001234abcd",
+  "endpoint": "abc123-ats.iot.eu-north-1.amazonaws.com",
+  "connected": true,
+  "attempts": 0,
+  "updated": "2026-12-08T12:00:00Z"
+}

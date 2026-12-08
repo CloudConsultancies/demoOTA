@@ -1,0 +1,30 @@
+name: Agent
+
+# Unit tests of the device agent (agent/): pull requests that touch it. No
+# Yocto, no cloud access: AWS IoT is a fake in the tests. Go is the version
+# in agent/go.mod, the one Yocto scarthgap builds the agent with; the
+# dependencies come from agent/vendor/, nothing is downloaded. The image
+# build (build workflow) compiles the same code for the Pi.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - ".github/workflows/agent.yml"
+
+permissions: {}
+
+jobs:
+  test:
+    name: Agent tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - run: make agent-test

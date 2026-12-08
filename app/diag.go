@@ -14,9 +14,11 @@ package main
 //   - /data/demo-ota-health/A and B: the last result of the health check
 //     of each slot (#64), and /proc/sys/kernel/random/boot_id to tell
 //     whether a result is from this boot
+//   - /run/demo-ota-agent/status.json: the device agent's state (#72):
+//     provisioned or not, the thing name, the serial number (agent.go)
 //
 // Nothing here writes, and nothing here is secret (the Wi-Fi config in
-// /data is not read). Every part is read on its own: one that fails is
+// /data and the agent's keys in /data/fleet are not read). Every part is read on its own: one that fails is
 // listed in Errors, and the rest is still shown.
 
 import (
@@ -46,6 +48,7 @@ type diagPaths struct {
 	raucStatus string
 	healthDir  string
 	bootID     string
+	agent      string
 }
 
 // Diag is everything /diag returns. omitempty leaves a field out of the
@@ -68,7 +71,9 @@ type Diag struct {
 	// HealthChecks is the last result of each slot's health check, also
 	// from earlier boots: after a fallback, why the other slot failed
 	HealthChecks map[string]HealthCheck `json:"health_checks,omitempty"`
-	Errors       []string               `json:"errors"`
+	// Agent is the device agent's state; nil (null) if it can't be read
+	Agent  *AgentStatus `json:"agent"`
+	Errors []string     `json:"errors"`
 }
 
 // HealthCheck is the last result of the health check of one slot, as
@@ -175,6 +180,10 @@ func readDiag(p diagPaths) Diag {
 		if h, ok := d.HealthChecks[booted]; ok && h.ThisBoot {
 			d.HealthCheck = h.State
 		}
+	}
+
+	if d.Agent, err = readAgentStatus(p.agent); err != nil {
+		fail("agent", err)
 	}
 	return d
 }

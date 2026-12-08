@@ -19,9 +19,12 @@ name: Build
 # The builder signs each RAUC bundle with a throwaway key. The build job
 # checks that the CA keyring refuses it. Green's SD card image has no
 # Wi-Fi (no-wifi/): the build job, main and branch builds, writes the
-# fleet's Wi-Fi (secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY)
-# into its data partition and publishes it (docs/wifi.md); without the
-# secrets the run fails before AWS. For main builds only, then:
+# fleet's Wi-Fi (secrets WIFI_SSID, WIFI_PASSWORD, variable WIFI_COUNTRY;
+# docs/wifi.md) and the provisioning claim (secret FLEET_CLAIM_KEY,
+# variables FLEET_CLAIM_CERT, FLEET_IOT_ENDPOINT,
+# FLEET_PROVISIONING_TEMPLATE; docs/provisioning.md) into its data
+# partition and publishes it; without them the run fails before AWS. For
+# main builds only, then:
 #   sign:      environment "release" (main only), no AWS: re-signs the
 #              bundles with the release key (docs/signing.md)
 #   publish:   no environment, role demo-ota-build: uploads the signed
@@ -38,9 +41,10 @@ on:
     paths:
       - "yocto/**"
       - "app/**"
+      - "agent/**"
       - "scripts/build-host.sh"
       - "scripts/bundle.sh"
-      - "scripts/sdcard-wifi.sh"
+      - "scripts/sdcard-data.sh"
       - "scripts/build-stamp.sh"
       - "scripts/cve-summary.py"
       - ".github/workflows/build.yml"
@@ -76,6 +80,12 @@ jobs:
       BUILD_COMMIT: ${{ github.sha }}
       BUILD_BRANCH: ${{ github.ref_name }}
       WIFI_COUNTRY: ${{ vars.WIFI_COUNTRY }}
+      # The fleet claim for the card's data partition (#72); not secret:
+      # the claim certificate is public, its key is the secret
+      # FLEET_CLAIM_KEY, given only to the steps that need it
+      FLEET_CLAIM_CERT: ${{ vars.FLEET_CLAIM_CERT }}
+      FLEET_IOT_ENDPOINT: ${{ vars.FLEET_IOT_ENDPOINT }}
+      FLEET_PROVISIONING_TEMPLATE: ${{ vars.FLEET_PROVISIONING_TEMPLATE }}
     steps:
       - uses: actions/checkout@v7
       - name: No signing key outside the release environment
@@ -83,11 +93,12 @@ jobs:
           RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
         run: make signing-key-absent
       # Before AWS: a missing secret must not cost a build
-      - name: The Wi-Fi secrets are set
+      - name: The Wi-Fi secrets and the fleet claim are set
         env:
           WIFI_SSID: ${{ secrets.WIFI_SSID }}
           WIFI_PASSWORD: ${{ secrets.WIFI_PASSWORD }}
-        run: make wifi-check
+          FLEET_CLAIM_KEY: ${{ secrets.FLEET_CLAIM_KEY }}
+        run: make sdcard-data-check
       - name: Build kind of ${{ github.ref }}
         id: kind
         run: echo "kind=$(make -s build-kind REF="$GITHUB_REF")" >> "$GITHUB_OUTPUT"
@@ -113,13 +124,15 @@ jobs:
       - name: The CA keyring refuses the throwaway signature
         run: make bundle-check-unsigned BUILD_KIND=${{ steps.kind.outputs.kind }}
       - run: make sdcard-fetch BUILD_KIND=${{ steps.kind.outputs.kind }}
-      # Also checks that the key is in the data partition only, not in the
-      # rootfs slots or the bundle; the derived key is masked in the log
-      - name: Write the fleet's Wi-Fi into the SD card image
+      # Also checks that the Wi-Fi key and the claim key are in the data
+      # partition only, not in the rootfs slots or the bundle; the derived
+      # Wi-Fi key is masked in the log
+      - name: Write the fleet's Wi-Fi and claim into the SD card image
         env:
           WIFI_SSID: ${{ secrets.WIFI_SSID }}
           WIFI_PASSWORD: ${{ secrets.WIFI_PASSWORD }}
-        run: make sdcard-wifi BUILD_KIND=${{ steps.kind.outputs.kind }}
+          FLEET_CLAIM_KEY: ${{ secrets.FLEET_CLAIM_KEY }}
+        run: make sdcard-data BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: Publish the SD card image
         run: make sdcard-upload BUILD_KIND=${{ steps.kind.outputs.kind }}
       - name: Pass the bundles to the sign job

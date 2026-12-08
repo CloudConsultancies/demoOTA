@@ -42,6 +42,7 @@ func main() {
 		raucStatus: "/data/central.raucs",
 		healthDir:  "/data/demo-ota-health",
 		bootID:     "/proc/sys/kernel/random/boot_id",
+		agent:      "/run/demo-ota-agent/status.json",
 	}
 	// flag.StringVar stores the value straight into a variable that exists
 	// already, here the fields of diag
@@ -51,6 +52,7 @@ func main() {
 	flag.StringVar(&diag.raucStatus, "rauc-status", diag.raucStatus, "RAUC's central slot status file")
 	flag.StringVar(&diag.healthDir, "health-dir", diag.healthDir, "results of the health check, one file per slot")
 	flag.StringVar(&diag.bootID, "boot-id", diag.bootID, "the kernel's ID of this boot")
+	flag.StringVar(&diag.agent, "agent-status", diag.agent, "the device agent's status file")
 	flag.Parse()
 	diag.cmdline = *cmdlinePath
 

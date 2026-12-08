@@ -21,7 +21,7 @@
 # - both kinds: upload green's SD card image with the fleet's Wi-Fi and its
 #   block map, update its build-info file, and delete the builder's card
 #   without Wi-Fi (no-wifi/...-sdcard-NO-WIFI_*) under its own prefix (#45,
-#   scripts/sdcard-wifi.sh). The card without Wi-Fi doesn't match the
+#   scripts/sdcard-data.sh). The card without Wi-Fi doesn't match the
 #   upload pattern: it can't be published under the final name.
 # The role itself never touches the cache: only the host does, through
 # its instance profile (infra/build), so the read-only cache of branch
@@ -42,7 +42,7 @@ locals {
       prefix    = "builds"
       host_role = "${var.name_prefix}-build-host"
       # The signed bundles (scripts/bundle.sh upload), green's SD card
-      # image with Wi-Fi (scripts/sdcard-wifi.sh upload) and the build-info
+      # image with Wi-Fi (scripts/sdcard-data.sh upload) and the build-info
       # files (names: scripts/build-stamp.sh)
       publish = concat(
         [for v in local.image_variants : "builds/*/${v}/demo-ota-rpi4-${v}-bundle_*.raucb"],

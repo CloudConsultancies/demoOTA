@@ -76,6 +76,7 @@ func TestPage(t *testing.T) {
 		"order B A, A 3, B 3",
 		"<td>A good, B good</td>",
 		"<td>passed</td>", // slot A's result of this boot (testdata/health/A)
+		"<td>demo-ota-100000001234abcd, connected</td>", // testdata/agent-status.json
 		`href="/diag"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -110,13 +111,13 @@ func TestPageWithoutDiag(t *testing.T) {
 	s := testServer()
 	s.diag = diagPaths{cmdline: "testdata/missing", mountinfo: "testdata/missing",
 		sysBlock: "testdata/missing", ubootEnv: "testdata/missing", raucStatus: "testdata/missing",
-		healthDir: "testdata/missing", bootID: "testdata/missing"}
+		healthDir: "testdata/missing", bootID: "testdata/missing", agent: "testdata/missing"}
 	rec := get(t, s, "GET", "/")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status code %d", rec.Code)
 	}
-	if n := strings.Count(rec.Body.String(), "<td>unknown</td>"); n != 4 {
-		t.Errorf("%d rows unknown, want 4", n)
+	if n := strings.Count(rec.Body.String(), "<td>unknown</td>"); n != 5 {
+		t.Errorf("%d rows unknown, want 5", n)
 	}
 }
 

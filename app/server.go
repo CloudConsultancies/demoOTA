@@ -74,6 +74,7 @@ type pageData struct {
 	BootCounters string
 	SlotStatus   string
 	HealthCheck  string
+	Fleet        string
 }
 
 // handlePage answers / with the HTML page, background in the image colour.
@@ -90,7 +91,9 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request) {
 		// time.Duration counts nanoseconds; its String gives e.g. "1h2m3s"
 		Uptime: (time.Duration(st.UptimeSeconds) * time.Second).String(),
 	}
-	data.BootDisk, data.BootCounters, data.SlotStatus, data.HealthCheck = diagSummary(readDiag(s.diag))
+	d := readDiag(s.diag)
+	data.BootDisk, data.BootCounters, data.SlotStatus, data.HealthCheck = diagSummary(d)
+	data.Fleet = agentSummary(d.Agent)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := page.Execute(w, data); err != nil {
 		log.Printf("page: %v", err)
@@ -133,6 +136,7 @@ var page = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <tr><th>Boot counters</th><td>{{.BootCounters}}</td></tr>
 <tr><th>Slot status</th><td>{{.SlotStatus}}</td></tr>
 <tr><th>Health check</th><td>{{.HealthCheck}}</td></tr>
+<tr><th>Fleet</th><td>{{.Fleet}}</td></tr>
 </table>
 <p><a href="/diag">Diagnostics (JSON)</a></p>
 </main>

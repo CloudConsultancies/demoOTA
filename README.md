@@ -186,7 +186,9 @@ Devices get their identity through **AWS IoT fleet provisioning by claim**:
    ([fleet/devices.txt](fleet/devices.txt), with each device's role), so the claim
    certificate alone cannot register unknown devices.
 
-The AWS side is the Terraform stack [infra/fleet](infra/fleet/README.md).
+The AWS side is the Terraform stack [infra/fleet](infra/fleet/README.md). The device
+side, where each file lives, adding a Pi and what to do when the claim key leaks:
+[docs/provisioning.md](docs/provisioning.md).
 
 A **re-flashed Pi** has lost its key, so it provisions again with the claim
 certificate. The pre-provisioning hook sees that its serial number is already a thing
@@ -267,6 +269,7 @@ The Pis are the only always-on devices.
 infra/       Terraform: AWS bootstrap, build host, fleet backend
 yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red-app-init, red-app-run, red-boot)
 app/         demo web application (Go)
+agent/       device agent (Go): provisioning by claim, later IoT Jobs
 fleet/       device provisioning, rollout and rollback helpers
 scenarios/   one directory per demo scenario: runbook + script
 scripts/     helpers called by the Makefile
