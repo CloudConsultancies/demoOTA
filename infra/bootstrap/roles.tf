@@ -274,10 +274,12 @@ data "aws_iam_policy_document" "demo_scope" {
     resources = ["arn:aws:iot:${var.region}:${local.account_id}:cert/*"]
   }
 
-  # IoT actions without a resource type in IAM
+  # IoT actions without a resource type in IAM. RegisterThing: the fleet
+  # stack's provisioning role runs the provisioning template (#72).
   statement {
     sid = "IotWithoutResourceType"
     actions = [
+      "iot:RegisterThing",
       "iot:CreateCertificateFromCsr",
       "iot:ListAttachedPolicies",
       "iot:DescribeEndpoint",

@@ -22,7 +22,7 @@ devices and their job history survive (#69).
 | IoT policy | `demo-ota-claim` | what the claim certificate may do (below) |
 | IoT certificate | claim certificate | registered from [fleet/claim.csr](../../fleet/claim.csr): AWS signs the CSR, so no private key is in the state |
 | Provisioning template | `demo-ota-claim` | fleet provisioning by claim (below) |
-| IAM role | `demo-ota-provisioning` | IoT assumes it to register a device: things `demo-ota-*`, their groups and certificates, the device policy |
+| IAM role | `demo-ota-provisioning` | IoT assumes it to register a device: `iot:RegisterThing` itself (on `*`, the only form IAM has), things `demo-ota-*`, their groups and certificates, the device policy |
 | Lambda + IAM role | `demo-ota-provisioning-hook` | pre-provisioning hook: the allow-list ([hook/hook.py](hook/hook.py)) |
 | Log group | `/aws/lambda/demo-ota-provisioning-hook` | the hook's decisions, kept 30 days (`hook_log_retention_days`) |
 | IAM role | `demo-ota-jobs-presign` | IoT Jobs creates pre-signed URLs with it: `s3:GetObject` on the signed release bundles only (`builds/<stamp>/<variant>/demo-ota-rpi4-<variant>-bundle_<stamp>.raucb` in the artifacts bucket) |

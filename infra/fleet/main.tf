@@ -203,9 +203,12 @@ data "aws_iam_policy_document" "provisioning" {
     ]
   }
 
+  # RegisterThing itself: AWS IoT runs the template as this role, and the
+  # role must be allowed the call (no resource type in IAM). Without it
+  # every RegisterThing is AccessDenied after the hook allowed it (#72).
   statement {
     sid       = "NoResourceType"
-    actions   = ["iot:ListAttachedPolicies"]
+    actions   = ["iot:RegisterThing", "iot:ListAttachedPolicies"]
     resources = ["*"]
   }
 }
