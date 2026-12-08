@@ -31,13 +31,30 @@ _iot = None
 
 
 def iot():
-    """The IoT client, created on first use (tests replace _iot)."""
+    """The IoT client (tests replace _iot).
+
+    Short timeouts and one retry: AWS IoT waits only 5 seconds for the
+    hook, so a slow call fails with an error in the log instead of a
+    timeout of the whole function.
+    """
     global _iot
     if _iot is None:
         import boto3
+        from botocore.config import Config
 
-        _iot = boto3.client("iot")
+        _iot = boto3.client(
+            "iot",
+            config=Config(connect_timeout=1, read_timeout=1, retries={"mode": "standard", "total_max_attempts": 2}),
+        )
     return _iot
+
+
+# In Lambda, the client is created when the code is loaded (the init
+# phase, with full CPU), not in the first call: loading boto3 and the IoT
+# API description took the whole 5 seconds there at 128 MB (#72). The
+# tests import this module without boto3.
+if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+    iot()
 
 
 def decision(result, **fields):
