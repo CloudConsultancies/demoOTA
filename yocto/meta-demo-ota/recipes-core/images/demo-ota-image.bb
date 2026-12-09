@@ -9,6 +9,11 @@ IMAGE_FEATURES += "read-only-rootfs"
 
 IMAGE_INSTALL:append = " rauc"
 
+# RAUC grows the written ext4 to the full slot (system.conf resize=true)
+# with resize2fs, which nothing else installs (#90). RAUC runs resize2fs
+# only, no e2fsck: a freshly written slot image needs no check first.
+IMAGE_INSTALL:append = " e2fsprogs-resize2fs"
+
 # Only the health check marks a slot good (#64): demo-ota-health, after the
 # web app has run healthy for DEMO_OTA_HEALTH_WAIT_SECONDS. meta-rauc's
 # rauc-mark-good (marks every slot good that boots) is only recommended by
