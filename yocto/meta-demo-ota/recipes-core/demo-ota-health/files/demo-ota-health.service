@@ -9,11 +9,12 @@ RequiresMountsFor=/data
 
 [Service]
 # Runs once per boot. multi-user.target is reached after the check, about
-# @WAIT_SECONDS@ s later than without it; nothing in the image waits for it.
+# @WAIT_SECONDS@ s later than without it (up to the cloud wait on a new
+# slot); nothing in the image waits for it.
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=@sbindir@/demo-ota-health
-# The wait plus the check, with room to spare
+# The longer wait (the cloud wait) plus the check, with room to spare
 TimeoutStartSec=@TIMEOUT_SECONDS@
 
 [Install]

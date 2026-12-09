@@ -70,6 +70,12 @@ python () {
     if not (wait.isdigit() and seconds.isdigit() and int(wait) > int(seconds)):
         bb.fatal(f"DEMO_OTA_HEALTH_WAIT_SECONDS is '{wait}', not a whole number of seconds "
                  f"above DEMO_OTA_RED_RUN_SECONDS ('{seconds}')")
+    # The cloud wait of a new slot (#73): not shorter than the wait, and
+    # well below the agent's 20 min for the result (healthTimeout)
+    cloud = d.getVar('DEMO_OTA_HEALTH_CLOUD_SECONDS') or ''
+    if not (cloud.isdigit() and int(wait) <= int(cloud) <= 900):
+        bb.fatal(f"DEMO_OTA_HEALTH_CLOUD_SECONDS is '{cloud}', not a whole number of seconds "
+                 f"from DEMO_OTA_HEALTH_WAIT_SECONDS ('{wait}') to 900")
 }
 
 # The red image in failure mode "boot" (#23): /sbin/init is a script that
