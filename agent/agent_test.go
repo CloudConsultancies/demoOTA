@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"io/fs"
 	"log"
 	"math/big"
 	"net/http"
@@ -167,6 +168,7 @@ func (c *fakeConn) Request(_ context.Context, topic string, payload []byte) ([]b
 // device running green in slot A
 type fixture struct {
 	dir, status, serial  string
+	connected            string
 	state, health        string
 	image, cmdline, boot string
 	claim                *x509.Certificate
@@ -178,15 +180,16 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	root := t.TempDir()
 	fx := fixture{
-		dir:     filepath.Join(root, "fleet"),
-		status:  filepath.Join(root, "run", "status.json"),
-		serial:  filepath.Join(root, "serial-number"),
-		state:   filepath.Join(root, "data", "demo-ota-agent"),
-		health:  filepath.Join(root, "data", "demo-ota-health"),
-		image:   filepath.Join(root, "image"),
-		cmdline: filepath.Join(root, "cmdline"),
-		boot:    filepath.Join(root, "boot_id"),
-		sys:     &fakeSystem{},
+		dir:       filepath.Join(root, "fleet"),
+		status:    filepath.Join(root, "run", "status.json"),
+		connected: filepath.Join(root, "run", "connected"),
+		serial:    filepath.Join(root, "serial-number"),
+		state:     filepath.Join(root, "data", "demo-ota-agent"),
+		health:    filepath.Join(root, "data", "demo-ota-health"),
+		image:     filepath.Join(root, "image"),
+		cmdline:   filepath.Join(root, "cmdline"),
+		boot:      filepath.Join(root, "boot_id"),
+		sys:       &fakeSystem{},
 	}
 	os.MkdirAll(fx.dir, 0o755)
 	os.MkdirAll(fx.health, 0o755)
@@ -250,7 +253,7 @@ func run(t *testing.T, fx fixture, iot *fakeIoT, sleeps int, onWake func(int)) (
 	defer cancel()
 	c := &clock{now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC), stopAt: sleeps, cancel: cancel, onWake: onWake}
 	a := &Agent{
-		Dir: fx.dir, StatusPath: fx.status, SerialPath: fx.serial,
+		Dir: fx.dir, StatusPath: fx.status, ConnectedPath: fx.connected, SerialPath: fx.serial,
 		StateDir: fx.state, HealthDir: fx.health, ImagePath: fx.image, Cmdline: fx.cmdline, BootIDPath: fx.boot,
 		Dial: iot.Dial, HTTP: fx.http, System: fx.sys, Now: c.Now, Sleep: c.Sleep, Wait: c.Wait,
 	}
@@ -415,6 +418,35 @@ func TestConnectFailureKeepsProvisioned(t *testing.T) {
 	s := readStatusFile(t, fx.status)
 	if s.State != StateProvisioned || s.Connected || !strings.Contains(s.LastError, "unreachable") {
 		t.Errorf("status: %+v", s)
+	}
+}
+
+// The health check of a new slot waits for the marker (#73): only a
+// connect with the device's own certificate writes it, not provisioning
+// with the claim, not a failed connect.
+func TestConnectedMarker(t *testing.T) {
+	fx := newFixture(t)
+	iot := newFakeIoT(t) // empty allow-list: provisioning is rejected
+	run(t, fx, iot, 1, nil)
+	if _, err := os.Stat(fx.connected); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("marker after a rejected provisioning: %v", err)
+	}
+
+	iot = newFakeIoT(t, testSerial)
+	run(t, fx, iot, 1, nil)
+	data, err := os.ReadFile(fx.connected)
+	if err != nil {
+		t.Fatalf("no marker after the connect: %v", err)
+	}
+	if want := "thing=" + testThing + "\ntime=2026-12-08T12:00:00Z\n"; string(data) != want {
+		t.Errorf("marker %q, want %q", data, want)
+	}
+
+	os.Remove(fx.connected) // a new boot: /run is empty
+	iot.failDial = errors.New("network is unreachable")
+	run(t, fx, iot, 1, nil)
+	if _, err := os.Stat(fx.connected); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("marker after a failed connect: %v", err)
 	}
 }
 

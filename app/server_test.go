@@ -124,7 +124,11 @@ func TestPageWithoutDiag(t *testing.T) {
 // The health check row while the check waits and after it failed
 func TestPageHealthCheck(t *testing.T) {
 	for _, tc := range []struct{ result, want string }{
-		{"state=waiting\nreason=checks the web app 60 s after its start\nwait_seconds=60\n", "<td>waiting (60 s)</td>"},
+		{"state=waiting\nreason=checks the web app 60 s after its start\nwait_seconds=60\nnew_slot=no\ncloud_seconds=300\n", "<td>waiting (60 s)</td>"},
+		{"state=waiting\nreason=checks the web app 60 s after its start; new slot: waits up to 300 s for AWS IoT Core\nwait_seconds=60\nnew_slot=yes\ncloud_seconds=300\n",
+			"<td>waiting (60 s; new slot: up to 300 s for AWS IoT Core)</td>"},
+		{"state=failed\nreason=cloud not reached: the agent did not connect to AWS IoT Core within 300 s\nnew_slot=yes\n",
+			"<td>failed: cloud not reached: the agent did not connect to AWS IoT Core within 300 s</td>"},
 		{"state=failed\nreason=the web app does not answer /status\n", "<td>failed: the web app does not answer /status</td>"},
 	} {
 		s := testServer()

@@ -80,7 +80,11 @@ After a fallback the reason says why. If the new slot's health file was
 written after the install, the reason is its result (red-app-init,
 red-app-run: "slot B's health check failed: the web app does not answer
 /status; ..."). Otherwise the slot never reached the health check
-(red-boot: "slot B did not boot, boot counting gave up on it"). The Pi
+(red-boot: "slot B did not boot, boot counting gave up on it"). An
+update that boots and serves the web app but never reaches AWS IoT Core
+fails the same way, with the reason "slot B's health check failed: cloud
+not reached: ..." (#73): the agent in the new slot can't report, so the
+old slot does. The Pi
 has no clock that survives a reboot, so the agent tells old results
 from new by the health file's `boot_id`, not by its time.
 
@@ -146,8 +150,8 @@ is logged and not retried until the next one.
 | `/data/demo-ota-health/<slot>` | demo-ota-health's result per slot, read by the agent |
 | `/etc/demo-ota/image` | the running image's `VERSION` and `COLOUR` |
 
-The service may write only `/data/fleet`, `/data/demo-ota-agent` and its
-status file. `rauc install` and `systemctl reboot` go over D-Bus: the RAUC
+The service may write only `/data/fleet`, `/data/demo-ota-agent`, its
+status file and the connected marker (`/run/demo-ota-agent/`). `rauc install` and `systemctl reboot` go over D-Bus: the RAUC
 service writes the slot.
 
 `http://<address>/diag` shows the current or last job under `agent.job`:

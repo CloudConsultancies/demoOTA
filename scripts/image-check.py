@@ -53,7 +53,8 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   meta-rauc's rauc-mark-good left out (BAD_RECOMMENDATIONS; the builder
   checks each built image's manifest too), and the wait
   (DEMO_OTA_HEALTH_WAIT_SECONDS) longer than DEMO_OTA_RED_RUN_SECONDS, so
-  red-app-run fails it
+  red-app-run fails it; the cloud wait of a new slot (#73,
+  DEMO_OTA_HEALTH_CLOUD_SECONDS) from that wait to 900 s
 - the image variant (#23, #52, #54) of the kas overlay this runs with,
   named by the environment (EXPECT_VARIANT
   green|blue|red-app-init|red-app-run|red-boot; make image-check runs
@@ -369,16 +370,21 @@ def check_health(tinfoil, image, install):
     script = local_file(health, "demo-ota-health")
     with open(script) as f:
         text = f.read()
-    check(in_layer(script) and "WAIT=@WAIT_SECONDS@" in text
+    check(in_layer(script) and "WAIT=@WAIT_SECONDS@" in text and "CLOUD=@CLOUD_SECONDS@" in text
           and "rauc status mark-good booted" in text and "rauc status mark-bad booted" in text,
           f"demo-ota-health comes from meta-demo-ota, waits, marks good or bad ({script})")
-    check("${DEMO_OTA_HEALTH_WAIT_SECONDS}" in (health.getVar("do_install", expand=False) or ""),
-          "demo-ota-health installs the script with DEMO_OTA_HEALTH_WAIT_SECONDS")
+    do_install = health.getVar("do_install", expand=False) or ""
+    check("${DEMO_OTA_HEALTH_WAIT_SECONDS}" in do_install and "${DEMO_OTA_HEALTH_CLOUD_SECONDS}" in do_install,
+          "demo-ota-health installs the script with DEMO_OTA_HEALTH_WAIT_SECONDS and _CLOUD_SECONDS")
     wait = image.getVar("DEMO_OTA_HEALTH_WAIT_SECONDS") or ""
     run = image.getVar("DEMO_OTA_RED_RUN_SECONDS") or ""
     check(wait.isdigit() and run.isdigit() and int(wait) > int(run),
           f"the health check waits longer ({wait or 'unset'} s) than red-app-run runs "
           f"({run or 'unset'} s)")
+    cloud = image.getVar("DEMO_OTA_HEALTH_CLOUD_SECONDS") or ""
+    check(wait.isdigit() and cloud.isdigit() and int(wait) <= int(cloud) <= 900,
+          f"the cloud wait of a new slot ({cloud or 'unset'} s) is from the health check's wait "
+          f"({wait or 'unset'} s) to 900 s, below the agent's 20 min (healthTimeout)")
 
 
 def check_boot_disk(tinfoil, install):

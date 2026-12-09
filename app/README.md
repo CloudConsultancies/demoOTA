@@ -39,7 +39,7 @@ the network. Read-only, and nothing in it is secret: the Wi-Fi config in
 | `rauc_status` | RAUC's status file: `[system]` with the `boot-id` RAUC last saw, and a `[slot.rootfs.N]` section for each slot it installed into (bundle version, time, count) | `/data/central.raucs` |
 | `slot_boot_status` | `good` or `bad` for slots A and B, by RAUC's rule for U-Boot: good if the slot is in `BOOT_ORDER` and has tries left (what `rauc status` shows) | `/boot/uboot.env` |
 | `health_check` | the [health check](../docs/boot-media.md#health-check) of the booted slot in this boot: `not started`, `waiting`, `passed` or `failed`; left out without `rauc.slot=` | `/data/demo-ota-health/<slot>`, `/proc/sys/kernel/random/boot_id` |
-| `health_checks` | the last result of each slot's health check (state, reason, time, wait, `this_boot`), also from earlier boots: after a fallback, why the other slot failed | `/data/demo-ota-health/A` and `B` |
+| `health_checks` | the last result of each slot's health check (state, reason, time, wait, `new_slot` and `cloud_seconds`: a slot installed by an update also waits for AWS IoT Core, `this_boot`), also from earlier boots: after a fallback, why the other slot failed | `/data/demo-ota-health/A` and `B` |
 | `agent` | the [device agent](../docs/provisioning.md)'s state: `state` (`starting`, `provisioning`, `rejected`, `failed`, `provisioned`), the Pi's `serial`, the `thing` name once provisioned, `connected`, the `last_error` and `next_retry` while it retries, and its current or last update `job` (id, versions, phase, result, reason; [docs/fleet-jobs.md](../docs/fleet-jobs.md)); `null` if the agent isn't running | `/run/demo-ota-agent/status.json`, written by the agent |
 | `errors` | what couldn't be read; the other fields are still filled | |
 
@@ -92,7 +92,7 @@ one package, `main`, so it builds to one program. Standard library only.
 | [`agent.go`](agent.go) | reading the device agent's status file into `AgentStatus`, and its row on the page (Fleet) |
 | [`server.go`](server.go) | the HTTP handlers for `/`, `/status` and `/diag` and the HTML template |
 | [`status_test.go`](status_test.go), [`diag_test.go`](diag_test.go), [`server_test.go`](server_test.go) | unit tests (`go test` runs every `TestXxx` function in `*_test.go`) |
-| [`testdata/`](testdata/) | samples for the tests and `make app-run` (`go` ignores this directory when building): `image`, `cmdline`, `uptime`, and a Pi booted from a USB drive with an SD card in the slot: `mountinfo`, `sys/block/`, `uboot.env`, `central.raucs`, `boot_id`, `health/` (slot A passed its health check in this boot, B failed one earlier) and `agent-status.json` (a provisioned, connected device) |
+| [`testdata/`](testdata/) | samples for the tests and `make app-run` (`go` ignores this directory when building): `image`, `cmdline`, `uptime`, and a Pi booted from a USB drive with an SD card in the slot: `mountinfo`, `sys/block/`, `uboot.env`, `central.raucs`, `boot_id`, `health/` (slot A passed its health check in this boot, B failed one earlier: cloud not reached) and `agent-status.json` (a provisioned, connected device) |
 
 Go points that the code uses, with comments where they appear:
 

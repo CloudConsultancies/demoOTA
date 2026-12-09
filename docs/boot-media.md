@@ -147,11 +147,37 @@ which the image leaves out.
    systemd has not restarted it (`NRestarts` 0 in `systemctl show
    demo-ota-app`). One check is enough: red-app-init never answers, and
    red-app-run has been restarted at least once by then.
-3. The result:
+3. On a **new slot** only, and only if the web app passed: it waits until
+   `DEMO_OTA_HEALTH_CLOUD_SECONDS` (distro config, 300 s) after its start
+   for the device agent to have connected to AWS IoT Core with the
+   device certificate during this boot (#73). The agent writes
+   `/run/demo-ota-agent/connected` after each such connect; `/run` is
+   emptied on every boot. No marker in time: the check fails with
+   "cloud not reached". The time is counted in 5 s sleeps, not read from
+   the clock, which jumps when it is set from the network.
+
+   A slot is new when RAUC installed it (its section in
+   `/data/central.raucs` has an `installed.transaction`, or at least an
+   `installed.timestamp`) and that install has not passed the check yet:
+   the check records the install it passed with as `passed_install` in the
+   slot's result file. So the cloud is required once per update, on the
+   first boot that gets this far, and never on a slot that already
+   passed: a Wi-Fi outage doesn't roll back a working image. The flashed
+   image has no RAUC install and never needs the cloud either: a device
+   that can't register (serial number not on the allow-list, wrong
+   Wi-Fi) keeps working instead of rebooting over and over, with slot B
+   empty.
+
+   The cloud wait is at least `DEMO_OTA_HEALTH_WAIT_SECONDS` and at most
+   900 s, well below the 20 min the agent waits for the result; the image
+   recipe and `make image-check` refuse other values. 300 s leave room for
+   the Wi-Fi, the clock sync TLS needs (the Pi has no clock of its own) and
+   a few of the agent's retries (10 s, doubling).
+4. The result:
 
    | Check | Other slot | What it does | Then |
    |---|---|---|---|
-   | passed | any | `rauc status mark-good booted` | the slot is kept |
+   | passed | any | `rauc status mark-good booted`; a new slot's install is recorded as passed | the slot is kept |
    | failed | good | `rauc status mark-bad booted`, reboot | U-Boot boots the other slot at once |
    | failed | not good | reboot only | U-Boot counts down this slot's tries as for any failed boot |
 
@@ -162,13 +188,14 @@ which the image leaves out.
    again with the slots in `BOOT_ORDER`.
 
 Every step writes its result to `/data/demo-ota-health/A` or `B`: `state`
-(`waiting`, `passed`, `failed`), `reason`, `boot_id`, `time` and
-`wait_seconds`. It is on the data partition, so it survives the reboot:
+(`waiting`, `passed`, `failed`), `reason`, `boot_id`, `time`,
+`wait_seconds`, `new_slot` (`yes`: the cloud wait applies),
+`cloud_seconds` and `passed_install`. It is on the data partition, so it survives the reboot:
 after a fallback the failed slot's reason is still there. The web app shows
 it (see [below](#checking-on-the-device)); the journal has the same lines.
 
 `multi-user.target` is reached after the check, so about the wait later
-than without it. Nothing in the image waits for it; the web app answers
+than without it (on a new slot, up to the cloud wait). Nothing in the image waits for it; the web app answers
 from its start.
 
 A device that hangs silently (no kernel panic, no userspace left to
@@ -177,7 +204,9 @@ hardware watchdog for that. The demo has none, because none of its
 scenarios hang (README, [Device image](../README.md#device-image)).
 
 `make health-test` tests the script without a device, with stubs for
-`curl`, `systemctl`, `rauc` and `sleep`.
+`curl`, `systemctl`, `rauc` and `sleep`, a fake RAUC status file and agent
+marker: a new slot with and without the marker, a slot that already
+passed, and the flashed image.
 
 ### First boot
 
@@ -208,4 +237,5 @@ the boot counters, each slot's boot status and the health check, and
 | each slot's boot status | `slot_boot_status`: `good` or `bad` for A and B (by RAUC's rule, from the boot counters) |
 | the health check of this boot | `health_check`: `not started`, `waiting`, `passed` or `failed` |
 | why a slot failed, also after the fallback | `health_checks`: per slot the last `state`, `reason` and `time`; `this_boot` tells whether it is from the current boot |
+| whether the check waits for the cloud (new slot) | `health_checks`: `new_slot` `true` and `cloud_seconds`; while it waits, the page shows "waiting (60 s; new slot: up to 300 s for AWS IoT Core)"; failed: reason "cloud not reached" |
 | what RAUC installed | `rauc_status`: a `slot.rootfs.0` or `slot.rootfs.1` section per installed slot; before the first install only `system` |

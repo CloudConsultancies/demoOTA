@@ -2,7 +2,9 @@
 # Without an identity in /data/fleet it provisions the device with the
 # claim certificate CI wrote there; with one it connects as its thing. Its
 # state is in /run/demo-ota-agent/status.json, shown by the web app at
-# /diag. Connected, it carries out IoT jobs: download the bundle into
+# /diag; /run/demo-ota-agent/connected says it connected with the device
+# certificate in this boot, which the health check of a new slot waits
+# for (#73). Connected, it carries out IoT jobs: download the bundle into
 # /data/demo-ota-agent, rauc install, reboot, report the result after the
 # health check (docs/fleet-jobs.md). It retries by itself, so it starts
 # as soon as networking is set up and doesn't wait for a connection: no
@@ -27,7 +29,7 @@ RuntimeDirectoryMode=0755
 # /data/fleet, and runs rauc install and systemctl reboot (both over
 # D-Bus: the RAUC service writes the slot). It writes only there, in
 # /data/demo-ota-agent (tmpfiles.d/demo-ota-agent.conf creates it) and its
-# status file. The "-": a card without the fleet files (not written by CI)
+# RuntimeDirectory (status file, connected marker). The "-": a card without the fleet files (not written by CI)
 # still starts it, and it reports what is missing.
 ProtectSystem=strict
 ReadWritePaths=-/data/fleet -/data/demo-ota-agent

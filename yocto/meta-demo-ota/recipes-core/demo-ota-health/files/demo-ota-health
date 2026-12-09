@@ -6,8 +6,18 @@
 #    that answers at first and fails later (red-app-run) has failed by then.
 # 2. Checks once: the web app answers /status, and systemd has not
 #    restarted it (NRestarts 0).
-# 3. Passed: `rauc status mark-good booted`, the slot is kept. Only this
-#    marks a slot good; the image has no rauc-mark-good.
+# 3. Only on a new slot (#73): one whose current install (RAUC's
+#    installed.transaction in /data/central.raucs) has not passed this
+#    check yet. It waits until @CLOUD_SECONDS@ s after its start
+#    (DEMO_OTA_HEALTH_CLOUD_SECONDS) for the agent's marker
+#    /run/demo-ota-agent/connected: the agent connected to AWS IoT Core
+#    with the device certificate during this boot. A slot that already
+#    passed, and the flashed image (RAUC installed nothing), never need
+#    the cloud: a Wi-Fi outage doesn't roll back a working image, and a
+#    device that can't register doesn't loop.
+# 4. Passed: `rauc status mark-good booted`, the slot is kept, and its
+#    install is recorded as passed. Only this marks a slot good; the image
+#    has no rauc-mark-good.
 #    Failed, and the other slot is good: `rauc status mark-bad booted`
 #    (tries 0, out of BOOT_ORDER) and reboot, so U-Boot boots the other
 #    slot at once.
@@ -20,26 +30,51 @@
 # the failed slot's reason is still there. docs/boot-media.md "Health
 # check" describes it all.
 #
-# DEMO_OTA_CMDLINE, DEMO_OTA_BOOT_ID and DEMO_OTA_HEALTH_DIR are for tests
+# DEMO_OTA_CMDLINE, DEMO_OTA_BOOT_ID, DEMO_OTA_HEALTH_DIR,
+# DEMO_OTA_RAUC_STATUS and DEMO_OTA_CONNECTED are for tests
 # (scripts/health-test.sh), which also put stubs of curl, systemctl, rauc
 # and sleep first in PATH.
 set -u
 WAIT=@WAIT_SECONDS@
+CLOUD=@CLOUD_SECONDS@
+# How often the cloud wait looks for the marker
+POLL=5
 APP=demo-ota-app.service
 URL=http://127.0.0.1/status
 cmdline=${DEMO_OTA_CMDLINE:-/proc/cmdline}
 dir=${DEMO_OTA_HEALTH_DIR:-/data/demo-ota-health}
 boot_id=$(cat "${DEMO_OTA_BOOT_ID:-/proc/sys/kernel/random/boot_id}")
+rauc_status=${DEMO_OTA_RAUC_STATUS:-/data/central.raucs}
+connected=${DEMO_OTA_CONNECTED:-/run/demo-ota-agent/connected}
 
 slot=""
 for arg in $(cat "$cmdline"); do
   case $arg in rauc.slot=*) slot=${arg#rauc.slot=} ;; esac
 done
+# RAUC's names of the slots (system.conf)
 case $slot in
-  A) other=B ;;
-  B) other=A ;;
+  A) other=B; rauc_slot=rootfs.0 ;;
+  B) other=A; rauc_slot=rootfs.1 ;;
   *) echo "demo-ota-health: no rauc.slot=A or B on the kernel command line" >&2; exit 1 ;;
 esac
+
+# The slot's current install: RAUC writes installed.transaction into its
+# section of the status file when it installs a bundle into the slot
+# (installed.timestamp if it wrote no transaction). Empty: RAUC never
+# installed into it, the slot holds the flashed image.
+install=""
+if [ -f "$rauc_status" ]; then
+  install=$(sed -n "/^\[slot\.$rauc_slot\]\$/,/^\[/s/^installed\.transaction=//p" "$rauc_status")
+  [ -n "$install" ] ||
+    install=$(sed -n "/^\[slot\.$rauc_slot\]\$/,/^\[/s/^installed\.timestamp=//p" "$rauc_status")
+fi
+# The install that last passed, from this slot's previous result
+passed_install=$(sed -n 's/^passed_install=//p' "$dir/$slot" 2>/dev/null)
+if [ -n "$install" ] && [ "$install" != "$passed_install" ]; then
+  new_slot=yes
+else
+  new_slot=no
+fi
 
 record() { # record <state> <reason>: the result file, then the journal
   mkdir -p "$dir"
@@ -51,11 +86,18 @@ record() { # record <state> <reason>: the result file, then the journal
     echo "boot_id=$boot_id"
     echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "wait_seconds=$WAIT"
+    echo "new_slot=$new_slot"
+    echo "cloud_seconds=$CLOUD"
+    echo "passed_install=$passed_install"
   } >"$dir/.$slot.tmp" && mv -f "$dir/.$slot.tmp" "$dir/$slot"
   echo "demo-ota-health: slot $slot $1: $2"
 }
 
-record waiting "checks the web app ${WAIT} s after its start"
+if [ "$new_slot" = yes ]; then
+  record waiting "checks the web app ${WAIT} s after its start; new slot: waits up to ${CLOUD} s for AWS IoT Core"
+else
+  record waiting "checks the web app ${WAIT} s after its start"
+fi
 sleep "$WAIT"
 
 problems=""
@@ -65,9 +107,27 @@ if [ "$restarts" != 0 ]; then
   problems="${problems:+$problems; }systemd restarted the web app ${restarts:-an unknown number of} times"
 fi
 
+# New slot, web app healthy: the agent must have connected during this
+# boot. The time is counted in sleeps, not read from the clock: it jumps
+# when the clock is set by the network (the Pi has no clock of its own).
+cloud=""
+if [ -z "$problems" ] && [ "$new_slot" = yes ]; then
+  waited=$WAIT
+  while [ ! -e "$connected" ] && [ "$waited" -lt "$CLOUD" ]; do
+    sleep "$POLL"
+    waited=$((waited + POLL))
+  done
+  if [ -e "$connected" ]; then
+    cloud="; the agent connected to AWS IoT Core"
+  else
+    problems="cloud not reached: the agent did not connect to AWS IoT Core within ${CLOUD} s"
+  fi
+fi
+
 if [ -z "$problems" ]; then
   if rauc status mark-good booted; then
-    record passed "the web app answers /status and was not restarted; slot marked good"
+    [ "$new_slot" = yes ] && passed_install=$install
+    record passed "the web app answers /status and was not restarted${cloud}; slot marked good"
     exit 0
   fi
   record failed "rauc status mark-good failed"
