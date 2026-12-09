@@ -21,6 +21,7 @@ import (
 func main() {
 	dir := flag.String("dir", "/data/fleet", "fleet directory in the data partition: claim, configuration, the device's identity")
 	status := flag.String("status", "/run/demo-ota-agent/status.json", "status file, shown by the web app at /diag")
+	connected := flag.String("connected", "/run/demo-ota-agent/connected", "written after each connect with the device certificate; the health check of a new slot waits for it")
 	serial := flag.String("serial", "/proc/device-tree/serial-number", "file with the Pi's serial number")
 	state := flag.String("state", "/data/demo-ota-agent", "the agent's state directory in the data partition: the job across a reboot, the download")
 	health := flag.String("health", "/data/demo-ota-health", "demo-ota-health's results, one file per slot")
@@ -34,20 +35,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	a := &Agent{
-		Dir:        *dir,
-		StatusPath: *status,
-		SerialPath: *serial,
-		StateDir:   *state,
-		HealthDir:  *health,
-		ImagePath:  "/etc/demo-ota/image",
-		Cmdline:    "/proc/cmdline",
-		BootIDPath: "/proc/sys/kernel/random/boot_id",
-		Dial:       mqttDialer(roots),
-		HTTP:       httpClient(roots),
-		System:     raucSystem{},
-		Now:        time.Now,
-		Sleep:      sleepCtx,
-		Wait:       waitCtx,
+		Dir:           *dir,
+		StatusPath:    *status,
+		ConnectedPath: *connected,
+		SerialPath:    *serial,
+		StateDir:      *state,
+		HealthDir:     *health,
+		ImagePath:     "/etc/demo-ota/image",
+		Cmdline:       "/proc/cmdline",
+		BootIDPath:    "/proc/sys/kernel/random/boot_id",
+		Dial:          mqttDialer(roots),
+		HTTP:          httpClient(roots),
+		System:        raucSystem{},
+		Now:           time.Now,
+		Sleep:         sleepCtx,
+		Wait:          waitCtx,
 	}
 	if err := a.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatal(err)

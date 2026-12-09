@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -37,17 +38,21 @@ type DialFunc func(ctx context.Context, endpoint, clientID string, cert tls.Cert
 type Agent struct {
 	Dir        string // fleet directory in the data partition
 	StatusPath string // status file for /diag
-	SerialPath string // /proc/device-tree/serial-number
-	StateDir   string // the agent's state in the data partition: job.json, the download
-	HealthDir  string // demo-ota-health's results, one file per slot
-	ImagePath  string // /etc/demo-ota/image: version and colour
-	Cmdline    string // /proc/cmdline: rauc.slot=
-	BootIDPath string // /proc/sys/kernel/random/boot_id
-	Dial       DialFunc
-	HTTP       *http.Client // downloads the bundles
-	System     System       // rauc install, reboot
-	Now        func() time.Time
-	Sleep      func(ctx context.Context, d time.Duration) error
+	// The marker demo-ota-health waits for on a new slot (#73): written
+	// after each connect with the device certificate, in /run, so it
+	// stands for this boot only
+	ConnectedPath string
+	SerialPath    string // /proc/device-tree/serial-number
+	StateDir      string // the agent's state in the data partition: job.json, the download
+	HealthDir     string // demo-ota-health's results, one file per slot
+	ImagePath     string // /etc/demo-ota/image: version and colour
+	Cmdline       string // /proc/cmdline: rauc.slot=
+	BootIDPath    string // /proc/sys/kernel/random/boot_id
+	Dial          DialFunc
+	HTTP          *http.Client // downloads the bundles
+	System        System       // rauc install, reboot
+	Now           func() time.Time
+	Sleep         func(ctx context.Context, d time.Duration) error
 	// Wait is Sleep that returns early (true) when wake receives
 	Wait func(ctx context.Context, d time.Duration, wake <-chan struct{}) (bool, error)
 
@@ -135,6 +140,24 @@ func (a *Agent) Run(ctx context.Context) error {
 		if err := a.Sleep(ctx, wait); err != nil {
 			return err
 		}
+	}
+}
+
+// markConnected writes the marker the health check of a new slot waits
+// for: the device reached AWS IoT Core with its own certificate during
+// this boot. A failure is only logged; the health check then fails the
+// new slot ("cloud not reached"), and the device falls back.
+func (a *Agent) markConnected(thing string) {
+	if a.ConnectedPath == "" {
+		return
+	}
+	data := fmt.Sprintf("thing=%s\ntime=%s\n", thing, a.Now().UTC().Format(time.RFC3339))
+	err := os.MkdirAll(filepath.Dir(a.ConnectedPath), 0o755)
+	if err == nil {
+		err = writeFileAtomic(a.ConnectedPath, []byte(data), 0o644)
+	}
+	if err != nil {
+		log.Printf("connected marker: %v", err)
 	}
 }
 
@@ -240,6 +263,7 @@ func (a *Agent) connect(ctx context.Context, conf FleetConf, id *Identity) error
 	}
 	defer conn.Close()
 	log.Printf("connected to %s as %s (%s %s, slot %s)", conf.Endpoint, id.Thing, dev.Colour, dev.Version, dev.Slot)
+	a.markConnected(id.Thing)
 	a.status.Attempts, a.status.LastError, a.status.NextRetry = 0, "", ""
 	a.status.Connected = conn.IsConnected()
 	a.report()

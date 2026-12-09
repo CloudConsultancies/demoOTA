@@ -65,6 +65,7 @@ rollback. None is in the rootfs or a RAUC bundle.
 | `/data/fleet/device.crt` | agent | 0644 | its certificate, signed by AWS IoT |
 | `/data/fleet/thing` | agent | 0644 | the thing name, e.g. `demo-ota-100000001234abcd` |
 | `/run/demo-ota-agent/status.json` | agent | 0644 | the agent's state, in memory only (below) |
+| `/run/demo-ota-agent/connected` | agent | 0644 | written after each connect with the device certificate (`thing=`, `time=`); the [health check](boot-media.md#health-check) of a new slot waits for it (#73); in memory only, so it stands for this boot |
 
 The agent trusts only Amazon Root CA 1 and Root CA 3, which are built into
 it ([agent/ca/](../agent/ca/)), so the image needs no CA bundle. Their
