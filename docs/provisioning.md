@@ -15,7 +15,14 @@ The AWS side (template, allow-list hook, policies):
 
 1. The device agent `demo-ota-agent` starts once networking is set up
    (`network.target`); it doesn't wait for a connection, it retries until
-   there is one. It finds no identity in `/data/fleet` (no `thing` file).
+   there is one. Before it talks to AWS IoT, it waits for the clock (#92):
+   the Pi has no battery-backed clock, so every boot starts at the
+   image's date, and TLS refuses AWS IoT's certificate as "not yet valid"
+   until systemd-timesyncd has set the clock over the network. The agent
+   looks every 5 s for `/run/systemd/timesync/synchronized`, which
+   systemd-timesyncd creates once it has. Waiting is not a failed attempt:
+   it doesn't grow the backoff. It then finds no identity in `/data/fleet`
+   (no `thing` file).
 2. It reads the Pi's serial number from `/proc/device-tree/serial-number`
    (16 hex digits) and makes the device key: EC P-256, stored as
    `/data/fleet/device.key` with mode 0600. The same key is used for every
@@ -44,8 +51,10 @@ Every failure is retried: 10 s after the first, doubling up to 15 min.
 Retries don't request new certificates: the agent registers again with the
 same ownership token while it is under 55 minutes old (AWS accepts it for
 one hour), and asks for a new certificate only after that, or when AWS
-rejects the token. The Pi has no battery-backed clock, so a TLS failure
-before the clock is synced is just another retry.
+rejects the token. The wait for the clock (step 1) comes before the first
+attempt of each boot, so no attempt fails with a TLS "not yet valid"
+error; a clock that is never set (no NTP, for example UDP port 123
+blocked) keeps the agent waiting, with `waited_seconds` growing.
 
 Connected, the agent carries out update jobs (IoT Jobs, `rauc install`,
 the result after the health check): [fleet-jobs.md](fleet-jobs.md).
@@ -130,6 +139,7 @@ The Pi has no console, so the agent's state is shown by the web app:
 | `state` | Meaning |
 |---|---|
 | `starting` | reading its configuration |
+| `waiting-for-time` | waiting until systemd-timesyncd has set the clock; `waited_seconds` says how long so far. No attempt yet, so `attempts` is 0 |
 | `provisioning` | talking to AWS IoT with the claim certificate |
 | `rejected` | AWS IoT refused; `last_error` says why, `next_retry` when it tries again. `403 AccessDenied`: the serial number is not on the allow-list (the hook's log has the reason). `400 InvocationError`: the hook failed or took longer than 5 seconds ([infra/fleet/README.md](../infra/fleet/README.md#provisioning-step-by-step)) |
 | `failed` | something else: no `fleet.conf` (a card not written by CI), no network, a TLS error; retrying |
