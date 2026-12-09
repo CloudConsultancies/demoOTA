@@ -25,6 +25,7 @@ func main() {
 	serial := flag.String("serial", "/proc/device-tree/serial-number", "file with the Pi's serial number")
 	state := flag.String("state", "/data/demo-ota-agent", "the agent's state directory in the data partition: the job across a reboot, the download")
 	health := flag.String("health", "/data/demo-ota-health", "demo-ota-health's results, one file per slot")
+	timeSynced := flag.String("time-synced", "/run/systemd/timesync/synchronized", "created by systemd-timesyncd once it has set the clock; the agent connects only after that")
 	flag.Parse()
 	log.SetFlags(0) // journald adds the time
 
@@ -35,21 +36,22 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	a := &Agent{
-		Dir:           *dir,
-		StatusPath:    *status,
-		ConnectedPath: *connected,
-		SerialPath:    *serial,
-		StateDir:      *state,
-		HealthDir:     *health,
-		ImagePath:     "/etc/demo-ota/image",
-		Cmdline:       "/proc/cmdline",
-		BootIDPath:    "/proc/sys/kernel/random/boot_id",
-		Dial:          mqttDialer(roots),
-		HTTP:          httpClient(roots),
-		System:        raucSystem{},
-		Now:           time.Now,
-		Sleep:         sleepCtx,
-		Wait:          waitCtx,
+		Dir:            *dir,
+		StatusPath:     *status,
+		ConnectedPath:  *connected,
+		SerialPath:     *serial,
+		StateDir:       *state,
+		HealthDir:      *health,
+		ImagePath:      "/etc/demo-ota/image",
+		Cmdline:        "/proc/cmdline",
+		BootIDPath:     "/proc/sys/kernel/random/boot_id",
+		TimeSyncedPath: *timeSynced,
+		Dial:           mqttDialer(roots),
+		HTTP:           httpClient(roots),
+		System:         raucSystem{},
+		Now:            time.Now,
+		Sleep:          sleepCtx,
+		Wait:           waitCtx,
 	}
 	if err := a.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatal(err)

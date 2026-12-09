@@ -8,11 +8,13 @@ import (
 
 // States of the agent, in status.json
 const (
-	StateStarting     = "starting"     // reading its configuration
-	StateProvisioning = "provisioning" // talking to AWS IoT with the claim certificate
-	StateRejected     = "rejected"     // AWS IoT refused (for example: serial number not on the allow-list); retrying
-	StateFailed       = "failed"       // something else went wrong (no configuration, no network, ...); retrying
-	StateProvisioned  = "provisioned"  // has its own identity; connects with it
+	StateStarting = "starting" // reading its configuration
+	// waiting until systemd-timesyncd has set the clock (#92); no attempt yet
+	StateWaitingForTime = "waiting-for-time"
+	StateProvisioning   = "provisioning" // talking to AWS IoT with the claim certificate
+	StateRejected       = "rejected"     // AWS IoT refused (for example: serial number not on the allow-list); retrying
+	StateFailed         = "failed"       // something else went wrong (no configuration, no network, ...); retrying
+	StateProvisioned    = "provisioned"  // has its own identity; connects with it
 )
 
 // Status is what the agent reports in its status file
@@ -29,6 +31,8 @@ type Status struct {
 	// Failed attempts in a row, and when the next one starts (UTC)
 	Attempts  int    `json:"attempts"`
 	NextRetry string `json:"next_retry,omitempty"`
+	// While waiting for the clock: how long so far, counted in sleeps
+	WaitedSeconds int `json:"waited_seconds,omitempty"`
 	// The job being carried out, or the last one since the agent started
 	// (#74); none before the first job
 	Job     *JobStatus `json:"job,omitempty"`

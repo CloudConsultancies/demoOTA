@@ -8,9 +8,13 @@
 # /data/demo-ota-agent, rauc install, reboot, report the result after the
 # health check (docs/fleet-jobs.md). It retries by itself, so it starts
 # as soon as networking is set up and doesn't wait for a connection: no
-# network, no clock sync yet is one more retry. Not network-online.target: systemd-networkd-wait-online
-# waits for every link, and with Ethernet unplugged that is its 2-minute
-# timeout (#72).
+# network is one more retry. Not network-online.target:
+# systemd-networkd-wait-online waits for every link, and with Ethernet
+# unplugged that is its 2-minute timeout (#72). Not time-sync.target
+# either: the agent starts and reports its state without a network, and
+# waits by itself for systemd-timesyncd to set the clock
+# (/run/systemd/timesync/synchronized) before it talks to AWS IoT, since
+# TLS refuses the certificate with the image's date (#92).
 [Unit]
 Description=demoOTA device agent (AWS IoT: provisioning by claim, update jobs)
 Documentation=https://github.com/CloudConsultancies/demoOTA/blob/main/docs/provisioning.md
