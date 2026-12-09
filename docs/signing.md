@@ -187,8 +187,11 @@ AWS. The bundle moves between the jobs of the *Build* workflow
 Branch builds stop after step 2: the `release` environment accepts only
 `main`, so a branch never gets a bundle that devices install.
 
-All checks use a minimal RAUC config with `check-purpose=codesign` (see
-Notes).
+All checks use a minimal RAUC config whose `[keyring]` settings (all but
+`path`) are read from the devices' `system.conf`
+(`yocto/meta-demo-ota/recipes-core/rauc/files/system.conf`), so CI checks
+bundles exactly as the devices do; `make image-check` fails if the scripts
+keep their own copy (#88). See Notes.
 
 ### Signing workflow: the chain with a dummy bundle
 
@@ -264,14 +267,15 @@ roll out an image whose keyring holds a new CA, as for a leak.
 
 - **Certificate purpose.** By default RAUC checks certificates for the
   S/MIME signing purpose, which rejects a certificate made for code signing
-  only ("unsuitable certificate purpose"). The device's `system.conf` (Phase 2)
-  must therefore set `check-purpose=codesign` in the `[keyring]` section, as
-  the CI check does.
+  only ("unsuitable certificate purpose"). The device's `system.conf`
+  therefore sets `check-purpose=codesign` in the `[keyring]` section, and the
+  CI checks take it from there. Devices flashed before #88 lack it and
+  refuse every release-signed bundle: they need the fixed image flashed once.
 - **No hardware clock on the Pi.** After a boot without network time, the
   clock can be wrong (for example the last saved time, or 1970), and RAUC
-  then rejects a valid certificate as "not yet valid" or "expired". The device
-  setup (Phase 2) should set `use-bundle-signing-time=true` in the `[keyring]`
-  section of `system.conf`, so certificates are checked against the time the
+  then rejects a valid certificate as "not yet valid" or "expired". The
+  device's `system.conf` therefore sets `use-bundle-signing-time=true` in the
+  `[keyring]` section, so certificates are checked against the time the
   bundle was signed.
 - **Development keys.** Local builds will use a separate self-signed
   development CA, which production images never trust. Which keyring goes
