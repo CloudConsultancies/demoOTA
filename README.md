@@ -98,10 +98,11 @@ particular fleet backend: a small agent on the device drives it
 - **Boot counting + health check:** a new slot gets a limited number of boot
   attempts. Only after the health check passes is the slot marked good: the web app
   answers and has run without a restart for `DEMO_OTA_HEALTH_WAIT_SECONDS` (60 s).
-  Otherwise the device falls back to the previous slot, on the device itself, without
-  the cloud ([docs/boot-media.md](docs/boot-media.md#health-check)). Whether the device
-  has also reached the cloud becomes part of the check in Phase 3, with the fleet
-  backend.
+  A slot installed by an update must also reach the cloud: the device agent connects
+  to AWS IoT Core within `DEMO_OTA_HEALTH_CLOUD_SECONDS` (300 s), once per update, so
+  a Wi-Fi outage never rolls back a working image and the flashed image never needs
+  the cloud. Otherwise the device falls back to the previous slot, on the device itself
+  ([docs/boot-media.md](docs/boot-media.md#health-check)).
 - **No hardware watchdog:** a production device would also have one, to reboot a
   device that hangs silently (no kernel panic, no userspace left to reboot it). The
   demo leaves it out because none of its scenarios hang: a kernel panic reboots by
