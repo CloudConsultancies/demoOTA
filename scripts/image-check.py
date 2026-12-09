@@ -27,7 +27,9 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   source is agent/ of this repository, GO_IMPORT is agent/go.mod's module
   path, built from agent/vendor/ (-mod=vendor), the license of every
   vendored module listed, its service ordered after network.target and
-  not waiting for network-online.target
+  waiting neither for network-online.target nor for time-sync.target (it
+  waits for the clock by itself, #92), systemd-timesyncd in the image (the
+  agent waits for its /run/systemd/timesync/synchronized)
   and allowed to write /data/fleet and /data/demo-ota-agent only (#74),
   the latter created by its tmpfiles.d entry
 - the fleet Wi-Fi demo-ota-wifi: in the image with wpa_supplicant, the
@@ -344,9 +346,19 @@ def check_agent(tinfoil, install):
           "demo-ota-agent enables demo-ota-agent.service")
     with open(local_file(agent, "demo-ota-agent.service")) as f:
         unit = f.read()
+    directives = re.sub(r"^#.*$", "", unit, flags=re.MULTILINE)
     check(re.search(r"^After=.*\bnetwork\.target\b", unit, re.MULTILINE)
-          and "network-online.target" not in re.sub(r"^#.*$", "", unit, flags=re.MULTILINE),
-          "demo-ota-agent.service starts after network.target, without waiting for network-online.target")
+          and "network-online.target" not in directives and "time-sync.target" not in directives,
+          "demo-ota-agent.service starts after network.target, without waiting for "
+          "network-online.target or time-sync.target")
+    # The agent waits for systemd-timesyncd to set the clock (#92). In
+    # poky's systemd it is a PACKAGECONFIG of the systemd package; if a
+    # release splits it into its own package, the image must install it.
+    systemd = tinfoil.parse_recipe("systemd")
+    packages = systemd.getVar("PACKAGES").split()
+    check("timesyncd" in systemd.getVar("PACKAGECONFIG").split()
+          and ("systemd-timesyncd" not in packages or "systemd-timesyncd" in install),
+          "systemd-timesyncd is in the image (systemd PACKAGECONFIG timesyncd): the agent waits for its clock sync")
     rw = re.findall(r"^ReadWritePaths=(.*)$", unit, re.MULTILINE)
     check(re.search(r"^ProtectSystem=strict$", unit, re.MULTILINE)
           and [p.split() for p in rw] == [["-/data/fleet", "-/data/demo-ota-agent"]],
