@@ -11,6 +11,8 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
   check-purpose=codesign and use-bundle-signing-time=true, and the CI
   bundle checks (scripts/bundle.sh, bundle-dummy.sh) read them from
   system.conf instead of keeping their own copy
+- RAUC's slot resize (#90): if a slot in system.conf has resize=true, the
+  image installs e2fsprogs-resize2fs (RAUC runs resize2fs after writing)
 - the bundle demo-ota-bundle: compatible string equal to system.conf's,
   version = image version, verity format, rootfs slot from demo-ota-image
 - the web app demo-ota-app: in the image, its source is app/ of this
@@ -204,6 +206,17 @@ def check_keyring_settings(conf):
         check(bool(reads) and lines == ["path=$1", "$KEYRING_SETTINGS"],
               f"{script}: [keyring] settings come from system.conf only "
               f"(its [keyring]: {lines})")
+
+
+def check_slot_resize(conf, install):
+    """RAUC grows a slot with resize=true by running resize2fs (#90)."""
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(conf)
+    resized = [s for s in parser.sections()
+               if s.startswith("slot.") and parser.getboolean(s, "resize", fallback=False)]
+    check(not resized or "e2fsprogs-resize2fs" in install,
+          "demo-ota-image installs e2fsprogs-resize2fs for the slots with resize=true "
+          f"({', '.join(resized) or 'none'})")
 
 
 KERNEL_CVE_FILE = os.path.join(LAYER, "recipes-kernel/linux/linux-raspberrypi-cve-status.inc")
@@ -449,6 +462,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
         compatible = next(line.split("=", 1)[1].strip() for line in f
                           if line.startswith("compatible="))
     check_keyring_settings(conf)
+    check_slot_resize(conf, install)
     bundle = tinfoil.parse_recipe("demo-ota-bundle")
     check(bundle.getVar("RAUC_BUNDLE_COMPATIBLE") == compatible,
           f"demo-ota-bundle: compatible is system.conf's ({compatible})")

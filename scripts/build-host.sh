@@ -363,6 +363,9 @@ collect() { # collect <variant>: copy the variant's outputs off the deploy direc
     echo "build-host: $variant: rauc-mark-good is in the image" >&2
     return 1
   fi
+  # RAUC grows the written slot with resize2fs (system.conf resize=true, #90)
+  grep -q '^e2fsprogs-resize2fs ' "$OUT_DIR/$rootfs.manifest" ||
+    { echo "build-host: $variant: e2fsprogs-resize2fs is not in the image" >&2; return 1; }
   python3 "$REPO_DIR/scripts/cve-summary.py" "$OUT_DIR/$(cve_of "$variant")" \
     "CVE report: $variant (${VERSION_OF[$variant]})" >"$OUT_DIR/$(cve_summary_of "$variant")" || return 1
   publish "$BUNDLE-$MACHINE.raucb" "$(bundle_of "$variant")"
