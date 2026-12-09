@@ -83,7 +83,12 @@ type HealthCheck struct {
 	Reason      string `json:"reason"`
 	Time        string `json:"time"` // UTC, as the device's clock had it
 	WaitSeconds int    `json:"wait_seconds"`
-	ThisBoot    bool   `json:"this_boot"` // written during the current boot
+	// A new slot (#73): RAUC installed it and the install has not passed
+	// yet, so the check also waits up to CloudSeconds for the agent to
+	// connect to AWS IoT Core
+	NewSlot      bool `json:"new_slot"`
+	CloudSeconds int  `json:"cloud_seconds,omitempty"`
+	ThisBoot     bool `json:"this_boot"` // written during the current boot
 }
 
 // healthStates are the states the health check writes; "not started" is
@@ -226,7 +231,8 @@ func slotBootStatus(counters map[string]string) map[string]string {
 
 // readHealthChecks reads the result file of each slot in dir, as
 // demo-ota-health writes it: a [health-check] section with state, reason,
-// boot_id, time and wait_seconds. A slot without a file (never checked)
+// boot_id, time, wait_seconds, new_slot and cloud_seconds (the last two
+// since #73). A slot without a file (never checked)
 // is left out; a missing dir is not an error either (no check yet since
 // the disk was flashed). bootIDPath is the kernel's ID of this boot.
 func readHealthChecks(dir, bootIDPath string) (map[string]HealthCheck, error) {
@@ -250,12 +256,19 @@ func readHealthChecks(dir, bootIDPath string) (map[string]HealthCheck, error) {
 		}
 		// Atoi gives 0 for a value it can't read: only shown, not used
 		wait, _ := strconv.Atoi(values["wait_seconds"])
+		cloud, _ := strconv.Atoi(values["cloud_seconds"])
+		newSlot := values["new_slot"] == "yes"
+		if !newSlot {
+			cloud = 0 // no cloud wait
+		}
 		checks[bootname] = HealthCheck{
-			State:       values["state"],
-			Reason:      values["reason"],
-			Time:        values["time"],
-			WaitSeconds: wait,
-			ThisBoot:    values["boot_id"] == strings.TrimSpace(string(bootID)),
+			State:        values["state"],
+			Reason:       values["reason"],
+			Time:         values["time"],
+			WaitSeconds:  wait,
+			NewSlot:      newSlot,
+			CloudSeconds: cloud,
+			ThisBoot:     values["boot_id"] == strings.TrimSpace(string(bootID)),
 		}
 	}
 	if len(checks) == 0 {

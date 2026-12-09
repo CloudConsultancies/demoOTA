@@ -80,8 +80,8 @@ func TestReadDiag(t *testing.T) {
 	wantChecks := map[string]HealthCheck{
 		"A": {State: "passed", Reason: "the web app answers /status and was not restarted; slot marked good",
 			Time: "2026-12-07T09:21:01Z", WaitSeconds: 60, ThisBoot: true},
-		"B": {State: "failed", Reason: "systemd restarted the web app 1 times; slot marked bad, rebooting into slot A",
-			Time: "2026-12-06T16:42:05Z", WaitSeconds: 60, ThisBoot: false},
+		"B": {State: "failed", Reason: "cloud not reached: the agent did not connect to AWS IoT Core within 300 s; slot marked bad, rebooting into slot A",
+			Time: "2026-12-06T16:42:05Z", WaitSeconds: 60, NewSlot: true, CloudSeconds: 300, ThisBoot: false},
 	}
 	if !reflect.DeepEqual(d.HealthChecks, wantChecks) {
 		t.Errorf("health checks %+v", d.HealthChecks)

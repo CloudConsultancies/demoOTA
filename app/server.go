@@ -170,6 +170,9 @@ func diagSummary(d Diag) (bootDisk, counters, slotStatus, health string) {
 			switch h.State {
 			case "waiting":
 				health = fmt.Sprintf("waiting (%d s)", h.WaitSeconds)
+				if h.NewSlot {
+					health = fmt.Sprintf("waiting (%d s; new slot: up to %d s for AWS IoT Core)", h.WaitSeconds, h.CloudSeconds)
+				}
 			case "failed":
 				health = "failed: " + h.Reason
 			}
