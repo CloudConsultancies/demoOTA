@@ -77,14 +77,33 @@ func TestReadDiag(t *testing.T) {
 	if d.HealthCheck != "passed" {
 		t.Errorf("health check %q", d.HealthCheck)
 	}
+	yes, no := true, false
 	wantChecks := map[string]HealthCheck{
 		"A": {State: "passed", Reason: "the web app answers /status and was not restarted; slot marked good",
-			Time: "2026-12-07T09:21:01Z", WaitSeconds: 60, ThisBoot: true},
+			Time: "2026-12-07T09:21:01Z", TimeSynced: &yes, WaitSeconds: 60, ThisBoot: true},
+		// Written before the clock was set: the image's date (#92)
 		"B": {State: "failed", Reason: "cloud not reached: the agent did not connect to AWS IoT Core within 300 s; slot marked bad, rebooting into slot A",
-			Time: "2026-12-06T16:42:05Z", WaitSeconds: 60, NewSlot: true, CloudSeconds: 300, ThisBoot: false},
+			Time: "2025-06-26T08:44:17Z", TimeSynced: &no, WaitSeconds: 60, NewSlot: true, CloudSeconds: 300, ThisBoot: false},
 	}
 	if !reflect.DeepEqual(d.HealthChecks, wantChecks) {
 		t.Errorf("health checks %+v", d.HealthChecks)
+	}
+}
+
+// A result written before #92 has no time_synced: unknown, left out of
+// the JSON; "no" is shown as false
+func TestHealthCheckTimeSynced(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "A"), []byte("[health-check]\nstate=passed\ntime=2026-12-07T09:21:01Z\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "B"), []byte("[health-check]\nstate=waiting\ntime=2025-06-26T08:44:17Z\ntime_synced=no\n"), 0o644)
+	checks, err := readHealthChecks(dir, "testdata/boot_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(checks["A"])
+	b, _ := json.Marshal(checks["B"])
+	if strings.Contains(string(a), "time_synced") || !strings.Contains(string(b), `"time_synced":false`) {
+		t.Errorf("JSON: A %s, B %s", a, b)
 	}
 }
 
@@ -271,6 +290,7 @@ func TestAgentStatus(t *testing.T) {
 		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", LastError: "no route"}, "demo-ota-1, not connected"},
 		{&AgentStatus{State: "rejected", LastError: "403 AccessDenied"}, "rejected: 403 AccessDenied"},
 		{&AgentStatus{State: "provisioning"}, "provisioning"},
+		{&AgentStatus{State: "waiting-for-time", WaitedSeconds: 15}, "waiting for the clock (NTP sync), 15 s"},
 		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", Connected: true, Job: &AgentJob{ID: "j1", Phase: "downloading"}},
 			"demo-ota-1, connected; job j1: downloading"},
 		{&AgentStatus{State: "provisioned", Thing: "demo-ota-1", Connected: true, Job: &AgentJob{ID: "j1", Phase: "done", Result: "FAILED"}},

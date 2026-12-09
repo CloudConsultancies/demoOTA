@@ -79,10 +79,14 @@ type Diag struct {
 // HealthCheck is the last result of the health check of one slot, as
 // demo-ota-health writes it to /data/demo-ota-health/<slot>.
 type HealthCheck struct {
-	State       string `json:"state"` // waiting, passed or failed
-	Reason      string `json:"reason"`
-	Time        string `json:"time"` // UTC, as the device's clock had it
-	WaitSeconds int    `json:"wait_seconds"`
+	State  string `json:"state"` // waiting, passed or failed
+	Reason string `json:"reason"`
+	Time   string `json:"time"` // UTC, as the device's clock had it
+	// Whether systemd-timesyncd had set the clock when the result was
+	// written (#92). false: Time is the image's date after a boot, not
+	// the real time. Left out for results written before #92.
+	TimeSynced  *bool `json:"time_synced,omitempty"`
+	WaitSeconds int   `json:"wait_seconds"`
 	// A new slot (#73): RAUC installed it and the install has not passed
 	// yet, so the check also waits up to CloudSeconds for the agent to
 	// connect to AWS IoT Core
@@ -232,7 +236,7 @@ func slotBootStatus(counters map[string]string) map[string]string {
 // readHealthChecks reads the result file of each slot in dir, as
 // demo-ota-health writes it: a [health-check] section with state, reason,
 // boot_id, time, wait_seconds, new_slot and cloud_seconds (the last two
-// since #73). A slot without a file (never checked)
+// since #73), time_synced (yes or no, since #92). A slot without a file (never checked)
 // is left out; a missing dir is not an error either (no check yet since
 // the disk was flashed). bootIDPath is the kernel's ID of this boot.
 func readHealthChecks(dir, bootIDPath string) (map[string]HealthCheck, error) {
@@ -261,10 +265,16 @@ func readHealthChecks(dir, bootIDPath string) (map[string]HealthCheck, error) {
 		if !newSlot {
 			cloud = 0 // no cloud wait
 		}
+		var synced *bool
+		if v, ok := values["time_synced"]; ok {
+			b := v == "yes"
+			synced = &b
+		}
 		checks[bootname] = HealthCheck{
 			State:        values["state"],
 			Reason:       values["reason"],
 			Time:         values["time"],
+			TimeSynced:   synced,
 			WaitSeconds:  wait,
 			NewSlot:      newSlot,
 			CloudSeconds: cloud,

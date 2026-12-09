@@ -189,9 +189,17 @@ which the image leaves out.
 
 Every step writes its result to `/data/demo-ota-health/A` or `B`: `state`
 (`waiting`, `passed`, `failed`), `reason`, `boot_id`, `time`,
-`wait_seconds`, `new_slot` (`yes`: the cloud wait applies),
+`time_synced`, `wait_seconds`, `new_slot` (`yes`: the cloud wait applies),
 `cloud_seconds` and `passed_install`. It is on the data partition, so it survives the reboot:
-after a fallback the failed slot's reason is still there. The web app shows
+after a fallback the failed slot's reason is still there.
+
+`time_synced` (#92) says whether systemd-timesyncd had set the clock when
+the line was written (`/run/systemd/timesync/synchronized`). The Pi has no
+clock of its own: after a boot it runs from the image's date until the
+network sets it, so a `waiting` result is often written with that date,
+and a final one too if the clock is not set within the wait. With
+`time_synced=no` the `time` is not the real date. The check never waits
+for the clock: it must decide without a network too. The web app shows
 it (see [below](#checking-on-the-device)); the journal has the same lines.
 
 `multi-user.target` is reached after the check, so about the wait later
@@ -236,6 +244,6 @@ the boot counters, each slot's boot status and the health check, and
 | boot counters on the boot disk | `boot_counters` (read from `/boot/uboot.env`, the boot disk's partition 1): the booted slot has 3 tries once marked good, 2 (or fewer) while the health check of this boot waits |
 | each slot's boot status | `slot_boot_status`: `good` or `bad` for A and B (by RAUC's rule, from the boot counters) |
 | the health check of this boot | `health_check`: `not started`, `waiting`, `passed` or `failed` |
-| why a slot failed, also after the fallback | `health_checks`: per slot the last `state`, `reason` and `time`; `this_boot` tells whether it is from the current boot |
+| why a slot failed, also after the fallback | `health_checks`: per slot the last `state`, `reason` and `time`; `this_boot` tells whether it is from the current boot; `time_synced` `false`: `time` was written before the clock was set and is not the real date (left out for results written before #92) |
 | whether the check waits for the cloud (new slot) | `health_checks`: `new_slot` `true` and `cloud_seconds`; while it waits, the page shows "waiting (60 s; new slot: up to 300 s for AWS IoT Core)"; failed: reason "cloud not reached" |
 | what RAUC installed | `rauc_status`: a `slot.rootfs.0` or `slot.rootfs.1` section per installed slot; before the first install only `system` |

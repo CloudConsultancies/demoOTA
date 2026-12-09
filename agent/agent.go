@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -20,6 +21,8 @@ const (
 	statusEvery = 30 * time.Second
 	// How long one request to AWS IoT may take
 	requestTimeout = 30 * time.Second
+	// How often the agent looks whether the clock is synchronized
+	timeSyncPoll = 5 * time.Second
 )
 
 func backoff(attempts int) time.Duration {
@@ -55,6 +58,9 @@ type Agent struct {
 	Sleep         func(ctx context.Context, d time.Duration) error
 	// Wait is Sleep that returns early (true) when wake receives
 	Wait func(ctx context.Context, d time.Duration, wake <-chan struct{}) (bool, error)
+	// systemd-timesyncd creates it once it has set the clock (#92):
+	// /run/systemd/timesync/synchronized. Empty: no wait (tests)
+	TimeSyncedPath string
 
 	status    Status
 	pending   *issuedCert // a certificate waiting for RegisterThing
@@ -110,12 +116,16 @@ func (a *Agent) report() {
 	}
 }
 
-// Run works until ctx is cancelled: provision if there is no identity,
-// then stay connected with it. Every failure is retried with backoff.
+// Run works until ctx is cancelled: wait for the clock, provision if
+// there is no identity, then stay connected with it. Every failure is
+// retried with backoff.
 func (a *Agent) Run(ctx context.Context) error {
 	a.status = Status{State: StateStarting}
 	a.report()
 	for {
+		if err := a.waitForTime(ctx); err != nil {
+			return err
+		}
 		err := a.step(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -141,6 +151,46 @@ func (a *Agent) Run(ctx context.Context) error {
 			return err
 		}
 	}
+}
+
+// waitForTime returns once systemd-timesyncd has set the clock (#92). The
+// Pi has no battery-backed clock: every boot starts at the image's date,
+// and TLS refuses AWS IoT's certificate as "not yet valid" until the
+// clock is set. Waiting is not a failure: no attempt is counted and the
+// backoff doesn't grow. The seconds waited are counted in sleeps, not
+// read from the clock, which jumps when it is set.
+func (a *Agent) waitForTime(ctx context.Context) error {
+	if a.TimeSyncedPath == "" {
+		return nil
+	}
+	waited := 0
+	for {
+		_, err := os.Stat(a.TimeSyncedPath)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("clock sync: %v", err) // unexpected; keeps waiting
+		}
+		if waited == 0 {
+			log.Printf("waiting for the clock to be synchronized (%s)", a.TimeSyncedPath)
+		}
+		a.status.State = StateWaitingForTime
+		a.status.Connected = false
+		a.status.WaitedSeconds = waited
+		a.report()
+		if err := a.Sleep(ctx, timeSyncPoll); err != nil {
+			return err
+		}
+		waited += int(timeSyncPoll / time.Second)
+	}
+	if waited > 0 {
+		log.Printf("clock synchronized after %d s", waited)
+		a.status.State = StateStarting
+		a.status.WaitedSeconds = 0
+		a.report()
+	}
+	return nil
 }
 
 // markConnected writes the marker the health check of a new slot waits

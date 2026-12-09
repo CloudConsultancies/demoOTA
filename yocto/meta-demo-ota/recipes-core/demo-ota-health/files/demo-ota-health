@@ -27,11 +27,16 @@
 #
 # Each step's result goes to /data/demo-ota-health/<slot> (A or B), which
 # the web app shows in /diag. It survives the reboot, so after a fallback
-# the failed slot's reason is still there. docs/boot-media.md "Health
-# check" describes it all.
+# the failed slot's reason is still there. Each result notes whether
+# systemd-timesyncd had set the clock when it was written (time_synced,
+# #92): the Pi has no clock of its own, and before the sync `time` is the
+# image's date. The check never waits for the clock: it must decide
+# without a network too. docs/boot-media.md "Health check" describes it
+# all.
 #
 # DEMO_OTA_CMDLINE, DEMO_OTA_BOOT_ID, DEMO_OTA_HEALTH_DIR,
-# DEMO_OTA_RAUC_STATUS and DEMO_OTA_CONNECTED are for tests
+# DEMO_OTA_RAUC_STATUS, DEMO_OTA_CONNECTED and DEMO_OTA_TIME_SYNCED are
+# for tests
 # (scripts/health-test.sh), which also put stubs of curl, systemctl, rauc
 # and sleep first in PATH.
 set -u
@@ -46,6 +51,8 @@ dir=${DEMO_OTA_HEALTH_DIR:-/data/demo-ota-health}
 boot_id=$(cat "${DEMO_OTA_BOOT_ID:-/proc/sys/kernel/random/boot_id}")
 rauc_status=${DEMO_OTA_RAUC_STATUS:-/data/central.raucs}
 connected=${DEMO_OTA_CONNECTED:-/run/demo-ota-agent/connected}
+# systemd-timesyncd creates it once it has set the clock
+time_synced=${DEMO_OTA_TIME_SYNCED:-/run/systemd/timesync/synchronized}
 
 slot=""
 for arg in $(cat "$cmdline"); do
@@ -85,6 +92,7 @@ record() { # record <state> <reason>: the result file, then the journal
     echo "reason=$2"
     echo "boot_id=$boot_id"
     echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if [ -e "$time_synced" ]; then echo "time_synced=yes"; else echo "time_synced=no"; fi
     echo "wait_seconds=$WAIT"
     echo "new_slot=$new_slot"
     echo "cloud_seconds=$CLOUD"

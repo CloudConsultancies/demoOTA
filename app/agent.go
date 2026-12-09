@@ -15,7 +15,8 @@ import (
 // AgentStatus is the agent's status file. The fields are those of Status
 // in agent/status.go; a field the app does not know is ignored.
 type AgentStatus struct {
-	// starting, provisioning, rejected, failed or provisioned
+	// starting, waiting-for-time, provisioning, rejected, failed or
+	// provisioned
 	State     string `json:"state"`
 	Serial    string `json:"serial,omitempty"` // the Pi's serial number
 	Thing     string `json:"thing,omitempty"`  // thing name, once provisioned
@@ -24,6 +25,8 @@ type AgentStatus struct {
 	LastError string `json:"last_error,omitempty"`
 	Attempts  int    `json:"attempts"`
 	NextRetry string `json:"next_retry,omitempty"`
+	// waiting-for-time (#92): how long so far
+	WaitedSeconds int `json:"waited_seconds,omitempty"`
 	// The job being carried out, or the last one since the agent started
 	Job     *AgentJob `json:"job,omitempty"`
 	Updated string    `json:"updated"`
@@ -57,7 +60,8 @@ func readAgentStatus(path string) (*AgentStatus, error) {
 }
 
 // agentSummary is the page row of the agent, for example
-// "demo-ota-100000001234abcd, connected" or "rejected: ...", followed by
+// "demo-ota-100000001234abcd, connected", "waiting for the clock (NTP
+// sync), 15 s" or "rejected: ...", followed by
 // its job: "; job rollout-blue-1: downloading" or "; last job
 // rollout-blue-1: SUCCEEDED".
 func agentSummary(s *AgentStatus) string {
@@ -69,6 +73,8 @@ func agentSummary(s *AgentStatus) string {
 		row = s.Thing + ", connected"
 	case s.State == "provisioned":
 		row = s.Thing + ", not connected"
+	case s.State == "waiting-for-time":
+		row = fmt.Sprintf("waiting for the clock (NTP sync), %d s", s.WaitedSeconds)
 	case s.LastError != "":
 		row = s.State + ": " + s.LastError
 	default:

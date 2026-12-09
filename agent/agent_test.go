@@ -165,10 +165,11 @@ func (c *fakeConn) Request(_ context.Context, topic string, payload []byte) ([]b
 
 // fixture: a data partition as CI writes it, a serial number file, and
 // the running system (image file, kernel command line, boot ID) of a
-// device running green in slot A
+// device running green in slot A, with the clock synchronized
 type fixture struct {
 	dir, status, serial  string
 	connected            string
+	timeSynced           string
 	state, health        string
 	image, cmdline, boot string
 	claim                *x509.Certificate
@@ -180,19 +181,21 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	root := t.TempDir()
 	fx := fixture{
-		dir:       filepath.Join(root, "fleet"),
-		status:    filepath.Join(root, "run", "status.json"),
-		connected: filepath.Join(root, "run", "connected"),
-		serial:    filepath.Join(root, "serial-number"),
-		state:     filepath.Join(root, "data", "demo-ota-agent"),
-		health:    filepath.Join(root, "data", "demo-ota-health"),
-		image:     filepath.Join(root, "image"),
-		cmdline:   filepath.Join(root, "cmdline"),
-		boot:      filepath.Join(root, "boot_id"),
-		sys:       &fakeSystem{},
+		dir:        filepath.Join(root, "fleet"),
+		status:     filepath.Join(root, "run", "status.json"),
+		connected:  filepath.Join(root, "run", "connected"),
+		serial:     filepath.Join(root, "serial-number"),
+		state:      filepath.Join(root, "data", "demo-ota-agent"),
+		health:     filepath.Join(root, "data", "demo-ota-health"),
+		image:      filepath.Join(root, "image"),
+		cmdline:    filepath.Join(root, "cmdline"),
+		boot:       filepath.Join(root, "boot_id"),
+		timeSynced: filepath.Join(root, "run", "systemd", "timesync", "synchronized"),
+		sys:        &fakeSystem{},
 	}
 	os.MkdirAll(fx.dir, 0o755)
 	os.MkdirAll(fx.health, 0o755)
+	fx.syncClock(t)
 	fx.boots(t, "A", greenVersion, "boot-1")
 	os.WriteFile(fx.serial, []byte(testSerial+"\x00"), 0o444)
 	os.WriteFile(filepath.Join(fx.dir, confFile), []byte("# CI\nENDPOINT="+testEndpoint+"\nTEMPLATE="+testTemplate+"\n"), 0o644)
@@ -206,6 +209,18 @@ func newFixture(t *testing.T) fixture {
 	os.WriteFile(filepath.Join(fx.dir, claimCertFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
 	os.WriteFile(filepath.Join(fx.dir, claimKeyFile), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600)
 	return fx
+}
+
+// syncClock creates the file systemd-timesyncd creates once it has set
+// the clock
+func (fx fixture) syncClock(t *testing.T) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(fx.timeSynced), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fx.timeSynced, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // clock and sleeper: time moves only when the agent sleeps; the run
@@ -255,7 +270,8 @@ func run(t *testing.T, fx fixture, iot *fakeIoT, sleeps int, onWake func(int)) (
 	a := &Agent{
 		Dir: fx.dir, StatusPath: fx.status, ConnectedPath: fx.connected, SerialPath: fx.serial,
 		StateDir: fx.state, HealthDir: fx.health, ImagePath: fx.image, Cmdline: fx.cmdline, BootIDPath: fx.boot,
-		Dial: iot.Dial, HTTP: fx.http, System: fx.sys, Now: c.Now, Sleep: c.Sleep, Wait: c.Wait,
+		TimeSyncedPath: fx.timeSynced,
+		Dial:           iot.Dial, HTTP: fx.http, System: fx.sys, Now: c.Now, Sleep: c.Sleep, Wait: c.Wait,
 	}
 	if err := a.Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run: %v", err)
@@ -447,6 +463,79 @@ func TestConnectedMarker(t *testing.T) {
 	run(t, fx, iot, 1, nil)
 	if _, err := os.Stat(fx.connected); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("marker after a failed connect: %v", err)
+	}
+}
+
+// Before systemd-timesyncd has set the clock (#92) the agent neither
+// provisions nor connects: TLS would refuse AWS IoT's certificate as "not
+// yet valid". Waiting is no failed attempt and doesn't grow the backoff.
+func TestWaitsForClockSync(t *testing.T) {
+	for _, provisioned := range []bool{false, true} {
+		fx := newFixture(t)
+		iot := newFakeIoT(t, testSerial)
+		if provisioned {
+			run(t, fx, iot, 1, nil)
+			iot.dials = nil
+		}
+		os.Remove(fx.timeSynced) // a new boot: /run is empty
+
+		var during []Status
+		_, c := run(t, fx, iot, 5, func(n int) {
+			during = append(during, readStatusFile(t, fx.status))
+			if n == 3 {
+				fx.syncClock(t)
+			}
+		})
+		for i, s := range during[:3] {
+			if s.State != StateWaitingForTime || s.Attempts != 0 || s.Connected || s.LastError != "" || s.NextRetry != "" {
+				t.Errorf("provisioned %v, sleep %d while waiting: %+v", provisioned, i+1, s)
+			}
+			if want := i * 5; s.WaitedSeconds != want {
+				t.Errorf("provisioned %v, sleep %d: waited %d s, want %d", provisioned, i+1, s.WaitedSeconds, want)
+			}
+		}
+		for i, d := range c.sleeps[:3] {
+			if d != timeSyncPoll {
+				t.Errorf("provisioned %v: sleep %d is %s, want %s", provisioned, i+1, d, timeSyncPoll)
+			}
+		}
+		// No connect attempt before the clock is set: the dials all come
+		// after the third sleep, from the connected loop's status refresh
+		if len(c.sleeps) < 4 || c.sleeps[3] != statusEvery {
+			t.Errorf("provisioned %v: after the sync the agent must connect and refresh its status: sleeps %v", provisioned, c.sleeps)
+		}
+		want := 1
+		if !provisioned {
+			want = 2 // claim, then the device certificate
+		}
+		if len(iot.dials) != want {
+			t.Errorf("provisioned %v: dials %d, want %d", provisioned, len(iot.dials), want)
+		}
+		s := readStatusFile(t, fx.status)
+		if s.State != StateProvisioned || !s.Connected || s.Attempts != 0 || s.WaitedSeconds != 0 {
+			t.Errorf("provisioned %v: status after the sync: %+v", provisioned, s)
+		}
+	}
+}
+
+// The clock is never synchronized (no NTP): the agent keeps waiting and
+// never dials, however long
+func TestNoClockSyncNoAttempt(t *testing.T) {
+	fx := newFixture(t)
+	os.Remove(fx.timeSynced)
+	iot := newFakeIoT(t, testSerial)
+	_, c := run(t, fx, iot, 100, nil)
+	if len(iot.dials) != 0 {
+		t.Errorf("dials without a synchronized clock: %d", len(iot.dials))
+	}
+	s := readStatusFile(t, fx.status)
+	if s.State != StateWaitingForTime || s.Attempts != 0 || s.WaitedSeconds != 99*5 {
+		t.Errorf("status: %+v", s)
+	}
+	for _, d := range c.sleeps {
+		if d != timeSyncPoll {
+			t.Fatalf("a sleep of %s: the backoff must not grow while waiting", d)
+		}
 	}
 }
 

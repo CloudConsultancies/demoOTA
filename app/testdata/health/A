@@ -4,6 +4,7 @@ state=passed
 reason=the web app answers /status and was not restarted; slot marked good
 boot_id=8c2b6f1e-3d4a-4e5b-9c6d-7e8f9a0b1c2d
 time=2026-12-07T09:21:01Z
+time_synced=yes
 wait_seconds=60
 new_slot=no
 cloud_seconds=300
