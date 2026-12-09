@@ -72,13 +72,18 @@ esac
 EOF
 # sleep: notes the result file's state while the script waits. With
 # STUB_CONNECT_AFTER=n, the n-th sleep "connects the agent": it creates
-# the marker.
+# the marker. With STUB_SYNC_AFTER=n, the n-th sleep "sets the clock": it
+# creates systemd-timesyncd's file.
 cat > "$work/bin/sleep" <<'EOF'
 #!/bin/sh
 echo "sleep $*" >> "$WORK/calls"
 sed -n 's/^state=//p' "$WORK/health/$STUB_SLOT" > "$WORK/state-while-waiting"
+sed -n 's/^time_synced=//p' "$WORK/health/$STUB_SLOT" > "$WORK/synced-while-waiting"
 if [ -n "${STUB_CONNECT_AFTER:-}" ] && [ "$(grep -c '^sleep ' "$WORK/calls")" -ge "$STUB_CONNECT_AFTER" ]; then
   touch "$WORK/connected"
+fi
+if [ -n "${STUB_SYNC_AFTER:-}" ] && [ "$(grep -c '^sleep ' "$WORK/calls")" -ge "$STUB_SYNC_AFTER" ]; then
+  touch "$WORK/synchronized"
 fi
 EOF
 chmod +x "$work/bin/"*
@@ -104,11 +109,13 @@ EOF
 
 # run [keep] <slot> <curl rc> <NRestarts> <other slot status> [VAR=value ...]
 # keep: the result files and RAUC status of earlier runs stay (the slot's
-# last result); without it each case starts from a flashed disk
+# last result); without it each case starts from a flashed disk. The
+# clock is synchronized unless STUB_SYNC_AFTER is given.
 run() {
   if [[ $1 == keep ]]; then shift; else rm -rf "$work/health" "$work/central.raucs"; fi
-  rm -rf "$work/calls" "$work/state-while-waiting" "$work/connected"
+  rm -rf "$work/calls" "$work/state-while-waiting" "$work/connected" "$work/synchronized" "$work/synced-while-waiting"
   touch "$work/calls"
+  [[ " $* " == *" STUB_SYNC_AFTER="* ]] || touch "$work/synchronized"
   echo "console=serial0,115200 root=PARTUUID=12345678-0$([[ $1 == A ]] && echo 2 || echo 3) rauc.slot=$1 rootwait" > "$work/cmdline"
   local slot=$1 curl_rc=$2 restarts=$3 other=$4
   shift 4
@@ -117,6 +124,7 @@ run() {
     STUB_NRESTARTS="$restarts" STUB_OTHER_STATUS="$other" \
     DEMO_OTA_CMDLINE="$work/cmdline" DEMO_OTA_BOOT_ID="$work/boot_id" DEMO_OTA_HEALTH_DIR="$work/health" \
     DEMO_OTA_RAUC_STATUS="$work/central.raucs" DEMO_OTA_CONNECTED="$work/connected" \
+    DEMO_OTA_TIME_SYNCED="$work/synchronized" \
     "${SH[@]}" "$work/demo-ota-health" > "$work/out" 2>&1 || rc=$?
 }
 sleeps() { # sleeps: how many times the script slept
@@ -145,6 +153,21 @@ expect "result: wait" 60 "$(field B wait_seconds)"
 expect "result: not a new slot (flashed image)" no "$(field B new_slot)"
 expect "sleeps once (no cloud wait)" 1 "$(sleeps)"
 expect "no result for slot A" no "$([[ -e $work/health/A ]] && echo yes || echo no)"
+expect "clock synchronized while waiting" yes "$(cat "$work/synced-while-waiting")"
+expect "result: clock synchronized" yes "$(field B time_synced)"
+
+echo "--- the clock is set during the 60 s wait (#92)"
+run B 0 0 good STUB_SYNC_AFTER=1
+expect "waiting written before the sync" no "$(cat "$work/synced-while-waiting")"
+expect "doesn't wait for the clock: sleeps once" 1 "$(sleeps)"
+expect "result: passed" passed "$(field B state)"
+expect "result: clock synchronized" yes "$(field B time_synced)"
+
+echo "--- the clock is never set (no NTP): decides anyway"
+run B 0 0 good STUB_SYNC_AFTER=999
+expect "doesn't wait for the clock: sleeps once" 1 "$(sleeps)"
+expect "marks the slot good" yes "$(did "rauc status mark-good booted")"
+expect "result: clock not synchronized" no "$(field B time_synced)"
 
 echo "--- new slot B (RAUC installed it), the agent connected before the check"
 run B 0 0 good
