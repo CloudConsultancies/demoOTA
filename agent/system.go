@@ -36,9 +36,22 @@ type raucSystem struct{}
 func (raucSystem) Install(ctx context.Context, bundle string) error {
 	out, err := exec.CommandContext(ctx, "rauc", "install", bundle).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("rauc install: %v: %s", err, lastLine(out))
+		return fmt.Errorf("rauc install: %v: %s", err, raucError(out))
 	}
 	return nil
+}
+
+// raucError picks the reason from the output of a failed rauc install.
+// The client prints its progress, then "LastError: <why>" and, last,
+// "Installing `<bundle>` failed", which says nothing about why (#88).
+// Without a LastError line it falls back to the last line.
+func raucError(out []byte) string {
+	for _, line := range strings.Split(string(out), "\n") {
+		if why, ok := strings.CutPrefix(strings.TrimSpace(line), "LastError:"); ok && strings.TrimSpace(why) != "" {
+			return strings.TrimSpace(why)
+		}
+	}
+	return lastLine(out)
 }
 
 func (raucSystem) Reboot() error {

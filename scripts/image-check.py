@@ -7,6 +7,10 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
 - the distro and image settings (systemd, RAUC, read-only rootfs, wks)
 - that the files we override (keyring, system.conf, fstab, ...) resolve to
   meta-demo-ota and not to meta-rauc-raspberrypi
+- RAUC's keyring settings (#88): system.conf's [keyring] sets
+  check-purpose=codesign and use-bundle-signing-time=true, and the CI
+  bundle checks (scripts/bundle.sh, bundle-dummy.sh) read them from
+  system.conf instead of keeping their own copy
 - the bundle demo-ota-bundle: compatible string equal to system.conf's,
   version = image version, verity format, rootfs slot from demo-ota-image
 - the web app demo-ota-app: in the image, its source is app/ of this
@@ -67,6 +71,7 @@ if not BITBAKE:
     sys.exit("bitbake not found: run this inside `kas shell`")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(BITBAKE)), "lib"))
 
+import configparser  # noqa: E402
 import hashlib  # noqa: E402
 
 import bb.fetch2  # noqa: E402
@@ -168,6 +173,37 @@ def check_no_fixed_device():
                         break
     check(not found, "meta-demo-ota names no fixed boot device (mmcblk0, mmc 0) "
           f"(found in: {', '.join(sorted(found)) or 'none'})")
+
+
+# The [keyring] settings the devices need (docs/signing.md > Notes, #88)
+KEYRING_SETTINGS = {"check-purpose": "codesign", "use-bundle-signing-time": "true"}
+# Scripts that check bundles with the devices' keyring settings
+KEYRING_SCRIPTS = ["scripts/bundle.sh", "scripts/bundle-dummy.sh"]
+
+
+def check_keyring_settings(conf):
+    """system.conf's [keyring] has the settings release-signed bundles need,
+    and the CI checks take them from system.conf instead of their own copy.
+
+    Each script reads the settings from system.conf into $KEYRING_SETTINGS;
+    the [keyring] section of the config it writes holds path=$1 and that
+    variable only, so the two can't drift apart.
+    """
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(conf)
+    keyring = dict(parser["keyring"]) if parser.has_section("keyring") else {}
+    for key, want in KEYRING_SETTINGS.items():
+        check(keyring.get(key) == want,
+              f"system.conf: [keyring] {key}={want} (found: {keyring.get(key, 'unset')})")
+    for script in KEYRING_SCRIPTS:
+        with open(os.path.join(REPO, script)) as f:
+            text = f.read()
+        reads = re.search(r"^KEYRING_SETTINGS=\$\(awk .*\n.*system\.conf", text, re.MULTILINE)
+        section = re.search(r"^\[keyring\]\n(.*?)^EOF$", text, re.MULTILINE | re.DOTALL)
+        lines = section.group(1).split() if section else None
+        check(bool(reads) and lines == ["path=$1", "$KEYRING_SETTINGS"],
+              f"{script}: [keyring] settings come from system.conf only "
+              f"(its [keyring]: {lines})")
 
 
 KERNEL_CVE_FILE = os.path.join(LAYER, "recipes-kernel/linux/linux-raspberrypi-cve-status.inc")
@@ -412,6 +448,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
     with open(conf) as f:
         compatible = next(line.split("=", 1)[1].strip() for line in f
                           if line.startswith("compatible="))
+    check_keyring_settings(conf)
     bundle = tinfoil.parse_recipe("demo-ota-bundle")
     check(bundle.getVar("RAUC_BUNDLE_COMPATIBLE") == compatible,
           f"demo-ota-bundle: compatible is system.conf's ({compatible})")

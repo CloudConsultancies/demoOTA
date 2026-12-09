@@ -458,3 +458,38 @@ func TestJobDocumentValidate(t *testing.T) {
 		}
 	}
 }
+
+// A failed rauc install's reason is RAUC's LastError, not the closing
+// "Installing ... failed" line (#88).
+func TestRaucErrorPicksLastError(t *testing.T) {
+	for name, tc := range map[string]struct{ out, want string }{
+		"signature": {
+			out: "installing\n" +
+				"  0% Installing\n" +
+				"  0% Determining slot states\n" +
+				" 20% Determining slot states done.\n" +
+				" 20% Checking bundle\n" +
+				" 20% Verifying signature\n" +
+				" 40% Verifying signature failed.\n" +
+				" 40% Checking bundle failed.\n" +
+				"100% Installing failed.\n" +
+				"LastError: signature verification failed: Verify error: unsuitable certificate purpose\n" +
+				"Installing `/data/demo-ota-agent/bundle.raucb` failed\n",
+			want: "signature verification failed: Verify error: unsuitable certificate purpose",
+		},
+		"no LastError": {
+			out:  "rauc: error: Failed to connect to the RAUC service\n",
+			want: "rauc: error: Failed to connect to the RAUC service",
+		},
+		"empty LastError": {
+			out:  "LastError: \nInstalling `/data/demo-ota-agent/bundle.raucb` failed\n",
+			want: "Installing `/data/demo-ota-agent/bundle.raucb` failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := raucError([]byte(tc.out)); got != tc.want {
+				t.Errorf("raucError = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -99,9 +99,15 @@ need_rauc() {
 # The devices' compatible string (system.conf)
 COMPATIBLE=$(sed -n 's/^compatible=//p' "$RAUC_FILES/system.conf")
 
-# Minimal RAUC config with the given keyring, the same keyring settings
-# as the devices' system.conf needs (check-purpose=codesign, see
-# docs/signing.md > Notes)
+# The devices' [keyring] settings except path (check-purpose=codesign,
+# ...; docs/signing.md > Notes), from system.conf: CI checks bundles the
+# way the devices do (#88)
+KEYRING_SETTINGS=$(awk -F= '/^\[/ { s = ($0 == "[keyring]") } s && /^[a-z]/ && $1 != "path"' \
+  "$RAUC_FILES/system.conf")
+[[ $KEYRING_SETTINGS == *check-purpose=* ]] || die "system.conf: no check-purpose in [keyring]"
+
+# Minimal RAUC config with the given keyring and the devices' keyring
+# settings
 rauc_conf() {
   local conf="$TMP/system-$RANDOM.conf"
   cat > "$conf" <<EOF
@@ -112,7 +118,7 @@ data-directory=$TMP/data
 
 [keyring]
 path=$1
-check-purpose=codesign
+$KEYRING_SETTINGS
 EOF
   echo "$conf"
 }

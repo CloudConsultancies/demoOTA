@@ -27,10 +27,16 @@ command -v rauc >/dev/null || die "rauc not found (Ubuntu: apt-get install rauc 
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
 
-# Minimal RAUC config with the given keyring. RAUC checks the certificate
-# purpose; its default (smimesign) rejects a certificate made for code
-# signing only, so this uses the setting the devices' system.conf needs
-# as well: check-purpose=codesign.
+# The devices' [keyring] settings except path, from system.conf (#88).
+# RAUC checks the certificate purpose; its default (smimesign) rejects a
+# certificate made for code signing only, so system.conf sets
+# check-purpose=codesign.
+KEYRING_SETTINGS=$(awk -F= '/^\[/ { s = ($0 == "[keyring]") } s && /^[a-z]/ && $1 != "path"' \
+  "$REPO_ROOT/yocto/meta-demo-ota/recipes-core/rauc/files/system.conf")
+[[ $KEYRING_SETTINGS == *check-purpose=* ]] || die "system.conf: no check-purpose in [keyring]"
+
+# Minimal RAUC config with the given keyring and the devices' keyring
+# settings
 rauc_conf() {
   local conf="$TMP/system-$RANDOM.conf"
   cat > "$conf" <<EOF
@@ -41,7 +47,7 @@ data-directory=$TMP/data
 
 [keyring]
 path=$1
-check-purpose=codesign
+$KEYRING_SETTINGS
 EOF
   echo "$conf"
 }
