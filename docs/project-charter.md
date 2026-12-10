@@ -39,6 +39,13 @@ The demo is not a product placed on the market; it still produces the evidence
 a real product would need ([README, Compliance and
 traceability](../README.md#compliance-and-traceability)).
 
+The project is also run as an example of AI-assisted delivery. An AI coding
+agent takes part in every step of the work: it drafts issues, checks them
+against the code, implements, documents and reviews, following the project's
+written workflows ([.claude/CLAUDE.md](../.claude/CLAUDE.md)). People take
+every decision, merge every change and apply the infrastructure. The
+presentation (#42) shows how this works.
+
 There is no separate business case; this section stands in for it.
 
 ## Measurable objectives and success criteria
