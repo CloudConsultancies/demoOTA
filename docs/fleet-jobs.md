@@ -9,6 +9,8 @@ that create jobs (rollout #75, rollback #76) and the agent.
 
 The agent's provisioning and identity: [provisioning.md](provisioning.md).
 The health check and boot counting: [boot-media.md, Health check](boot-media.md#health-check).
+The update and both rollbacks as diagrams, with what each component decides:
+[update-and-rollback.md](update-and-rollback.md).
 
 ## The job document
 
