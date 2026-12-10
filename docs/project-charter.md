@@ -191,7 +191,7 @@ One person may hold several roles; the charter names roles only.
 | **Project manager** | Accountable for delivering the objectives within scope and budget; owns this charter and the backlog |
 | **Engineer** | Designs and builds the image, agent, infrastructure and workflows; an AI coding agent works under the engineer and the project manager through issues and pull requests, and never merges or applies infrastructure |
 | **Audience** | Engineers, device makers and project managers watching the demo; judge whether the scenarios are convincing |
-| **Reviewer** | Reviews pull requests and the evidence the demo produces |
+| **Reviewer** | Reviews pull requests and the evidence the demo produces; an AI review agent checks each pull request for defects first, and the reviewer weighs its findings and decides, never the agent |
 | **Shared-account co-user** | The other project in the same AWS account; affected by, and affects, the account-wide budget |
 | **AWS Organization administrator** | Sets the service control policies the project must work within |
 
