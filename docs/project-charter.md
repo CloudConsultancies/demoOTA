@@ -27,6 +27,12 @@ into an inactive A/B slot, automatic recovery when an update fails, and staged
 fleet rollouts that stop themselves, all driven from GitHub Actions and leaving
 evidence behind.
 
+Security runs through the whole design. An update mechanism can put new code
+on every device in the field, so the demo shows it secured end to end: only
+signed images are installed, devices and cloud authenticate each other over
+encrypted links, private keys stay where they are created, and everything
+stored is private and encrypted (see [NFR1 Security](#non-functional-requirements)).
+
 The project exists to give a working, repeatable demonstration that an
 audience can watch end to end, and a reference design that engineers can read.
 The demo is not a product placed on the market; it still produces the evidence
@@ -51,25 +57,49 @@ on the device beyond power and the first flashing.
 | O5 | **Aborted fleet rollout** | Red-boot rolled out with the canary first: the canary rolls back automatically, the failure threshold stops the rollout, no other device is touched, and an incident issue is opened. |
 | O6 | **Evidence for every release** | Every build stores an SBOM, a CVE report and a signed bundle; every rollout leaves an audit log and a per-device result ([Compliance and traceability](../README.md#compliance-and-traceability)). 100 % of releases and rollouts used in the demo. |
 | O7 | **Cost within budget** | Monthly cloud spend stays under the cap (see [Pre-approved financial resources](#pre-approved-financial-resources)), and after a demo no paid resource is left running except those agreed. |
-| O8 | **Repeatable** | A demo can be rebuilt and rerun from `main` through `make` targets and CI only, with no long-lived cloud keys. |
+| O8 | **Secure by design** | Every NFR1 security requirement is met and shown: a bundle not signed by the project is refused by a device; device traffic uses mutual TLS with the device's own certificate; no private key is in the repository or in a long-lived cloud credential; every bucket is private and encrypted. |
+| O9 | **Repeatable** | A demo can be rebuilt and rerun from `main` through `make` targets and CI only, with no long-lived cloud keys. |
 
 ## High-level requirements
 
-- A reproducible Linux image for the Raspberry Pi 4, built in CI on cloud
-  instances that exist only during the build.
-- Update bundles signed in CI and installed into the inactive slot of an A/B
-  layout, activated by an atomic switch.
-- Recovery on the device itself: boot counting and a health check; a slot is
-  marked good only after the health check passes.
-- One image for the whole fleet; devices get their identity by provisioning
-  at first boot, never from the image.
-- Fleet rollouts by device group (canary first), per-device status, and an
-  automatic stop when updates fail.
-- The evidence listed in [Compliance and
-  traceability](../README.md#compliance-and-traceability) for every release
-  and rollout.
-- Every step runs through a `make` target that CI calls; CI reaches the cloud
-  through OIDC only.
+The requirements are split into functional requirements (FR: what the
+system does) and non-functional requirements (NFR: how well it must do it).
+Security is the first NFR: an update mechanism is a way to run new code on
+every device in the field, so it is the first thing an attacker would target.
+
+### Functional requirements
+
+| # | Requirement |
+|---|---|
+| FR1 | Build a Linux image for the Raspberry Pi 4 and its update bundles in CI, in five variants (green, blue and three red images). |
+| FR2 | Install an update into the inactive slot of an A/B layout and activate it by an atomic switch. |
+| FR3 | Fall back to the previous slot automatically when a new image does not boot or fails its health check; mark a slot good only after the health check passes. |
+| FR4 | Switch a device back to its previous slot on request (manual rollback). |
+| FR5 | Give every device its own identity at first boot (provisioning by claim), with one image for the whole fleet. |
+| FR6 | Roll a release out to the fleet by device group, canary first, and stop the rollout automatically when updates fail. |
+| FR7 | Report every device's version, active slot and last update result. |
+| FR8 | Produce the evidence listed in [Compliance and traceability](../README.md#compliance-and-traceability) for every release and rollout, and open an incident issue when a rollout is aborted. |
+
+### Non-functional requirements
+
+**NFR1 Security.** Every link in the update chain is authenticated, and
+nothing runs on a device unless it was signed by the project:
+
+| # | Area | Requirement | How the project meets it |
+|---|---|---|---|
+| NFR1.1 | Secure communication | Device and cloud authenticate each other, and all traffic is encrypted. | MQTT to AWS IoT Core over TLS with a per-device X.509 certificate (mutual TLS); bundles downloaded over HTTPS (TLS 1.2 or newer) through a presigned URL valid for at most an hour, then checked against their SHA-256 from the job; the agent trusts only the Amazon root CAs built into it ([docs/provisioning.md](provisioning.md), [docs/fleet-jobs.md](fleet-jobs.md)) |
+| NFR1.2 | Least privilege | Every identity can do only its own job. | A device may use only its own jobs and shadow topics; the claim certificate may only provision, and only serial numbers on the allow-list; CI roles trust only this repository, the apply role only `main`; every role the stacks create carries a permissions boundary ([infra/bootstrap](../infra/bootstrap/README.md), [infra/fleet](../infra/fleet/README.md)) |
+| NFR1.3 | Secure image | A device installs only bundles signed by the project, and the image offers as little to attack as possible. | RAUC bundles signed in CI and checked against the CA keyring in the image; read-only root file systems; no login on the device (no SSH, root locked), only a read-only web page; SBOM and CVE report for every build ([docs/signing.md](signing.md), [README, Device image](../README.md#device-image)) |
+| NFR1.4 | Key management | Private keys are created where they are used and kept out of the repository. | The signing CA key is encrypted and offline; the signing key is a secret of the `release` environment; each device creates its own private key, which never leaves it; CI uses OIDC, no long-lived cloud keys; the claim key can be rotated at once if it leaks ([docs/signing.md](signing.md), [docs/provisioning.md](provisioning.md)) |
+| NFR1.5 | Secure storage | Stored artifacts, records and state are private, encrypted and kept. | Every S3 bucket encrypted at rest (SSE-S3), public access blocked, TLS-only access; versioning on the artifacts, records and Terraform state buckets; device keys stored with owner-only permissions on the data partition ([infra/storage](../infra/storage/README.md)) |
+
+| # | Quality | Requirement |
+|---|---|---|
+| NFR2 | Reliability and recoverability | A failed update never leaves a device unusable: it falls back to the image it ran before, without anyone touching it. |
+| NFR3 | Traceability | Every release and rollout can be traced to its commit, its SBOM, its signature, who started it and each device's result. |
+| NFR4 | Reproducibility | Builds and demos run from `main` through `make` targets that CI calls, with pinned layer revisions; nothing depends on a developer's machine. |
+| NFR5 | Cost | Cloud resources exist only while they are used, and spending stays under the cap (see [Pre-approved financial resources](#pre-approved-financial-resources)). |
+| NFR6 | Operability | The same image boots from the SD card slot and a USB drive, joins the fleet Wi-Fi and needs no step after flashing; devices are checked over the network only. |
 
 ## Project description and boundaries
 
@@ -88,6 +118,10 @@ produce. The architecture is in [README, Architecture](../README.md#architecture
 - hawkBit or another self-hosted update server (rejected in #69 in favour of
   AWS IoT Core Jobs).
 - Hardware other than the Raspberry Pi 4, and fleets beyond a few devices.
+- Production-grade device hardening: a secure element (TPM or crypto chip)
+  for the device key, a verified (secure) boot chain, and an encrypted data
+  partition. The [README, Device identity](../README.md#device-identity-fleet-provisioning-by-claim)
+  explains what production would use instead of the shared claim certificate.
 - A login on the device (no SSH, root locked); devices are checked over the
   network, through the web app's read-only `/diag`.
 
@@ -96,6 +130,7 @@ produce. The architecture is in [README, Architecture](../README.md#architecture
 | Deliverable | Where |
 |---|---|
 | Yocto image with RAUC, five variants per build (green, blue, red-boot, red-app-init, red-app-run), signed bundles, SBOM and CVE report | [yocto/](../yocto/README.md), [Build](../infra/build/README.md) |
+| PKI for bundle signing: offline root CA, signing certificate, keyring in the image | [docs/signing.md](signing.md) |
 | Demo web app and device agent (Go) | `app/`, `agent/` |
 | Cloud infrastructure in Terraform: bootstrap, storage, build, fleet | [infra/](../infra/) |
 | CI workflows: build, rollout, rollback, fleet status | `.github/workflows/`, #75, #76, #77 |
@@ -132,7 +167,9 @@ the project does not control, and a demo on a single physical device.
 | The AWS account is shared with another project, and the budget counts the whole account's spend | The cap can be reached by the other project's costs and freeze demoOTA | Budget alerts at several thresholds; the freeze stops only demoOTA; tag-based filtering when the tag can be activated ([infra/bootstrap, Cost cap](../infra/bootstrap/README.md#cost-cap)) |
 | The AWS Organization's service control policies change (spot instances are already denied; compute launches were blocked once) | Builds cannot start | On-demand builders; builds run only when needed; escalate to the organization's administrator |
 | One physical device, and no login on it | A device failure or a broken image stops the demo, and diagnosis is over the network only | `/diag` endpoint, boot from SD or USB, automatic rollback; a second Pi or virtual devices for the fleet scenarios |
-| Signing key exposure | Untrusted bundles could be installed | Keys only in GitHub secrets; bundles re-signed in CI ([docs/signing.md](signing.md)) |
+| Signing key exposure | Untrusted bundles could be installed on the whole fleet | Signing key only in a GitHub environment that only `main` may use; the CA key encrypted and offline, so the signing certificate can be revoked and replaced ([docs/signing.md](signing.md)) |
+| Claim key leak (it is the same in every SD card image) | Someone could provision as a device on the allow-list and push the real device off the fleet | Claim policy limited to provisioning and the allow-list; the claim key is rotated at once if it leaks ([docs/provisioning.md, When the claim key leaks](provisioning.md#when-the-claim-key-leaks)); accepted for the demo |
+| Physical access to a device or its SD card | The Wi-Fi password, the claim key and the device key can be read from the unencrypted data partition | Accepted for the demo (devices stay on the desk); a compromised device's certificate can be revoked in AWS IoT; production hardening is out of scope |
 | Network at the demo venue (Wi-Fi, time sync) | Devices cannot reach AWS IoT Core, updates are not confirmed | Fleet Wi-Fi in the data partition ([docs/wifi.md](wifi.md)); the agent waits for the clock |
 | Upstream changes (Yocto layers, kernel, AWS services) | Builds break or CVE counts rise | Layer revisions pinned in the kas lock file, CVE report on every build |
 
@@ -219,7 +256,7 @@ spending over the cap.
 
 **Close the project when:**
 
-1. Objectives O1–O8 are met and the evidence of their last demo run is stored.
+1. Objectives O1–O9 are met and the evidence of their last demo run is stored.
 2. The documentation and the scenario runbooks match the code.
 3. The teardown is checked: no paid resource runs except those the sponsor
    agreed to keep.
@@ -232,7 +269,7 @@ resources as at closure.
 
 ## Approval requirements
 
-- **Success** means objectives O1–O8 are met as measured above.
+- **Success** means objectives O1–O9 are met as measured above.
 - **Who decides success:** the sponsor, after a demo run, against the
   objectives table.
 - **Who approves the project and this charter:** the sponsor. A change to the
@@ -254,7 +291,7 @@ nothing is quoted.
 |---|---|---|
 | Project purpose and background | Project purpose | Governance |
 | Measurable objectives and success criteria | Measurable objectives and related success criteria | Governance, Scope |
-| High-level requirements | High-level requirements | Scope |
+| High-level requirements: functional (FR) and non-functional (NFR), security first | High-level requirements | Scope, Risk |
 | Project description and boundaries | High-level project description and boundaries | Scope |
 | Key deliverables | Key deliverables | Scope |
 | Summary milestone schedule | Summary milestone schedule | Schedule |
@@ -273,7 +310,7 @@ nothing is quoted.
 |---|---|
 | Adopt a Holistic View | Device, cloud, CI and compliance are designed together as one system |
 | Focus on Value | Every objective is a scenario the audience can watch |
-| Embed Quality Into Processes and Deliverables | Signed bundles, health check before a slot is marked good, SBOM and CVE report on every build, required checks on pull requests |
+| Embed Quality Into Processes and Deliverables | Security built into the requirements (NFR1) rather than added later: signed bundles, mutual TLS, least-privilege identities, encrypted storage; a health check before a slot is marked good; SBOM and CVE report on every build; required checks on pull requests |
 | Be an Accountable Leader | Decisions are recorded in issues; only the project manager merges; rollouts leave an audit log |
 | Integrate Sustainability Within All Project Areas | Ephemeral cloud resources, a hard cost cap and a teardown after every demo |
 | Build an Empowered Culture | Workflows are written down as shared procedures, and decisions are open to review in issues and pull requests |
@@ -287,6 +324,9 @@ nothing is quoted.
 - **Out of scope** lists high-level exclusions. The guide places exclusions in
   the scope statement and keeps only boundaries in the charter; the list here
   stays short and names decisions only.
+- **Requirements split into FR and NFR.** The guide asks for high-level
+  requirements without prescribing a structure; the split makes the quality
+  requirements, security above all, as visible as the functions.
 - **No business case.** The guide treats it as an input to the charter; the
   purpose section stands in for it.
 - **Roles, not names.** The guide names the sponsor and project manager; this
