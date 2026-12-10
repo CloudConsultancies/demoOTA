@@ -72,6 +72,9 @@ Limits:
 
 ## How it works
 
+The whole chain from boot to update and rollback, with diagrams and a table of
+which component decides what: [update-and-rollback.md](update-and-rollback.md).
+
 1. The Pi's bootloader loads the firmware, `config.txt` and U-Boot from the
    boot partition (1) of the first disk in its boot order.
 2. U-Boot looks for `boot.scr` (SD card before USB) and runs the first it

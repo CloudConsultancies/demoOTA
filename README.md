@@ -103,6 +103,10 @@ particular fleet backend: a small agent on the device drives it
   a Wi-Fi outage never rolls back a working image and the flashed image never needs
   the cloud. Otherwise the device falls back to the previous slot, on the device itself
   ([docs/boot-media.md](docs/boot-media.md#health-check)).
+- **Who does what:** the boot chain, an update, the automatic and the manual
+  rollback, with diagrams and a table of what U-Boot, RAUC, the health check, the
+  agent and AWS IoT Core each decide:
+  [docs/update-and-rollback.md](docs/update-and-rollback.md).
 - **No hardware watchdog:** a production device would also have one, to reboot a
   device that hangs silently (no kernel panic, no userspace left to reboot it). The
   demo leaves it out because none of its scenarios hang: a kernel panic reboots by
