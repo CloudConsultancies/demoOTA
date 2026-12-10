@@ -282,65 +282,14 @@ resources as at closure.
 
 ## Alignment with the PMBOK Guide (8th edition)
 
-This charter follows the *PMBOK Guide*, 8th edition (PMI, 2025). In that
-edition the charter is the output of the process that initiates a project or
-phase, in the **Governance** performance domain: it formally authorizes the
-project, links it to its justification, and gives the project manager authority
-over the project's resources. The guide's charter elements were checked against
-the 8th edition itself, not an earlier one. The text here paraphrases the guide;
-nothing is quoted.
-
-### Charter sections and the guide
-
-| Charter section | Charter element in the guide | Performance domain |
-|---|---|---|
-| Project purpose and background | Project purpose | Governance |
-| Measurable objectives and success criteria | Measurable objectives and related success criteria | Governance, Scope |
-| High-level requirements: functional (FR) and non-functional (NFR), security first | High-level requirements | Scope, Risk |
-| Project description and boundaries | High-level project description and boundaries | Scope |
-| Key deliverables | Key deliverables | Scope |
-| Summary milestone schedule | Summary milestone schedule | Schedule |
-| Overall project risk | Overall project risk | Risk |
-| Pre-approved financial resources | Pre-approved financial resources | Finance |
-| Key stakeholders and roles | Key stakeholder list | Stakeholders, Resources |
-| Sponsor and authority | Sponsor (or other person) authorizing the charter, and their authority | Governance |
-| Project manager's assigned authority | Assigned project manager, responsibility and authority level | Governance, Resources |
-| Assumptions and constraints | Not a charter element; see deviations | Governance |
-| Project exit criteria | Project exit criteria | Governance |
-| Approval requirements, Approval and sign-off | Project approval requirements | Governance, Stakeholders |
-
-### The six principles in this project
-
-| Principle | Where it shows in demoOTA |
-|---|---|
-| Adopt a Holistic View | Device, cloud, CI and compliance are designed together as one system |
-| Focus on Value | Every objective is a scenario the audience can watch |
-| Embed Quality Into Processes and Deliverables | Security built into the requirements (NFR1) rather than added later: signed bundles, mutual TLS, least-privilege identities, encrypted storage; a health check before a slot is marked good; SBOM and CVE report on every build; required checks on pull requests |
-| Be an Accountable Leader | Decisions are recorded in issues; only the project manager merges; rollouts leave an audit log |
-| Integrate Sustainability Within All Project Areas | Ephemeral cloud resources, a hard cost cap and a teardown after every demo |
-| Build an Empowered Culture | Workflows are written down as shared procedures, and decisions are open to review in issues and pull requests |
-
-### Deliberate deviations
-
-- **Assumptions and constraints** have their own section. They are not a
-  charter element in the guide, which keeps them in a separate assumption log;
-  here the decided architecture is the main constraint, so it belongs in the
-  mandate.
-- **Out of scope** lists high-level exclusions. The guide places exclusions in
-  the scope statement and keeps only boundaries in the charter; the list here
-  stays short and names decisions only.
-- **Requirements split into FR and NFR.** The guide asks for high-level
-  requirements without prescribing a structure; the split makes the quality
-  requirements, security above all, as visible as the functions.
-- **No business case.** The guide treats it as an input to the charter; the
-  purpose section stands in for it.
-- **Roles, not names.** The guide names the sponsor and project manager; this
-  public charter names roles only.
-- **Milestones without dates.** The project is self-paced, so the schedule
-  fixes the order of milestones only.
-- **A full charter, not the adaptive variant.** The guide allows a lighter
-  charter for adaptive projects; the roadmap here is phased, so the full set of
-  elements is used.
+This charter follows PMI's *PMBOK Guide*, 8th edition (2025), where the
+charter is the output of initiating a project, in the Governance performance
+domain. Its sections cover the charter elements of that edition, checked
+against the edition itself, in the guide's terms where they fit. Deliberate
+deviations: assumptions and constraints get their own section, out of scope
+lists a few high-level exclusions, the requirements are split into FR and NFR,
+the purpose stands in for a business case, roles replace names, and the
+milestones fix their order but not dates. The guide is paraphrased, not quoted.
 
 ## Approval and sign-off
 
