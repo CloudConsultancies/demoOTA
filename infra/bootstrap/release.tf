@@ -72,17 +72,32 @@ data "aws_iam_policy_document" "release" {
     resources = [local.artifacts_bucket_arn]
   }
 
-  # New objects only, each locked in governance mode. PutObjectRetention
-  # is what S3 checks for the lock headers of a PutObject.
+  # New objects only, each locked in governance mode.
   statement {
-    sid       = "UploadLockedReleaseObjects"
-    actions   = ["s3:PutObject", "s3:PutObjectRetention"]
+    sid       = "UploadNewLockedReleaseObjects"
+    actions   = ["s3:PutObject"]
     resources = ["${local.artifacts_bucket_arn}/release/*"]
     condition {
       test     = "Null"
       variable = "s3:if-none-match"
       values   = ["false"]
     }
+    condition {
+      test     = "StringEquals"
+      variable = "s3:object-lock-mode"
+      values   = ["GOVERNANCE"]
+    }
+  }
+
+  # The lock headers of that PutObject. S3 authorizes PutObjectRetention
+  # as a separate action, whose request context has no s3:if-none-match,
+  # so it cannot share the statement above. Governance mode without
+  # s3:BypassGovernanceRetention: a lock can be set or extended, never
+  # shortened or removed.
+  statement {
+    sid       = "LockReleaseObjects"
+    actions   = ["s3:PutObjectRetention"]
+    resources = ["${local.artifacts_bucket_arn}/release/*"]
     condition {
       test     = "StringEquals"
       variable = "s3:object-lock-mode"
