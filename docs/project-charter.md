@@ -166,6 +166,7 @@ dates. The status is as of the charter version below.
 | M3 Fleet backend | IoT Core Jobs, provisioning by claim, device agent, rollout and rollback workflows, fleet status | #69, #71–#74, #92 done; #75, #76, #77 open | In progress |
 | M4 Scenarios | Regular update, manual rollback, automatic rollback (O1, scenarios 1–3) | not yet created | Planned |
 | M5 Fleet scenarios | Staged and aborted rollout, second device, audit log, incident record (O1, scenarios 4–5; O2) | not yet created | Planned |
+| Release R1.0.0 | All phases complete; the end of the roadmap is released as R1.0.0 (releases before it are R0.y.z; release process in #98) | #98 | Planned |
 | Closure | Exit criteria met, teardown checked | | Planned |
 
 ## Overall project risk
