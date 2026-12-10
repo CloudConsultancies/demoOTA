@@ -14,3 +14,4 @@
 #
 # Example:
 100000004dafefeb canary
+10000000f23db45a regular
