@@ -294,3 +294,8 @@ scripts/     helpers called by the Makefile
 Work is planned as GitHub issues (templates: task, bug, demo scenario) and implemented on
 `issue/N-short-name` branches, one pull request per issue. See
 [.claude/CLAUDE.md](.claude/CLAUDE.md) for the full workflow and conventions.
+
+The project's mandate (purpose, measurable objectives, scope, milestones,
+budget, roles and the project manager's authority) is set out in the
+[project charter](docs/project-charter.md), aligned with the PMBOK Guide,
+8th edition.
