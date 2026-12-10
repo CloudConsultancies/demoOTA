@@ -27,6 +27,12 @@ into an inactive A/B slot, automatic recovery when an update fails, and staged
 fleet rollouts that stop themselves, all driven from GitHub Actions and leaving
 evidence behind.
 
+An update replaces the **whole operating system image**, not an application:
+everything the bootloader starts, that is the Linux kernel and the complete
+root file system with every service and application in it. Only the firmware
+and bootloader on the boot partition stay as flashed, and the data partition
+keeps the device's identity and settings across updates and rollbacks.
+
 Security runs through the whole design. An update mechanism can put new code
 on every device in the field, so the demo shows it secured end to end: only
 signed images are installed, devices and cloud authenticate each other over
@@ -59,7 +65,7 @@ on the device beyond power and the first flashing.
 
 | # | Objective | Success criterion (measure) |
 |---|---|---|
-| O1 | **Fleet rollout with automatic rollback on failure** | All five [OTA scenarios](../README.md#ota-scenarios) pass:<br>1. *Regular update:* blue rolled out to a device running green; it installs into the other slot, reboots, the web app shows blue and the update is reported as succeeded.<br>2. *Manual rollback:* the rollback workflow switches the device back to its previous slot; the web app shows green.<br>3. *Automatic rollback:* each red image (red-boot, red-app-init, red-app-run) rolled out to a device on green or blue; the device falls back to the image it ran before, `/diag` shows the red slot as bad with the reason, and a failed update is reported. 3 of 3 variants pass.<br>4. *Staged fleet rollout:* blue rolled out to at least two devices; the canary group updates first, then the rest, and every device's status is visible.<br>5. *Aborted fleet rollout:* red-boot rolled out canary first; the canary rolls back automatically, the failure threshold stops the rollout, no other device is touched, and an incident issue is opened. |
+| O1 | **Fleet rollout of the whole OS image, with automatic rollback on failure** | All five [OTA scenarios](../README.md#ota-scenarios) pass:<br>1. *Regular update:* blue rolled out to a device running green; it installs into the other slot, reboots, the web app shows blue and the update is reported as succeeded.<br>2. *Manual rollback:* the rollback workflow switches the device back to its previous slot; the web app shows green.<br>3. *Automatic rollback:* each red image (red-boot, red-app-init, red-app-run) rolled out to a device on green or blue; the device falls back to the image it ran before, `/diag` shows the red slot as bad with the reason, and a failed update is reported. 3 of 3 variants pass.<br>4. *Staged fleet rollout:* blue rolled out to at least two devices; the canary group updates first, then the rest, and every device's status is visible.<br>5. *Aborted fleet rollout:* red-boot rolled out canary first; the canary rolls back automatically, the failure threshold stops the rollout, no other device is touched, and an incident issue is opened. |
 | O2 | **Evidence for every release** | Every build stores an SBOM, a CVE report and a signed bundle; every rollout leaves an audit log and a per-device result ([Compliance and traceability](../README.md#compliance-and-traceability)). 100 % of releases and rollouts used in the demo. |
 | O3 | **Cost within budget** | Monthly cloud spend stays under the cap (see [Pre-approved financial resources](#pre-approved-financial-resources)), and after a demo no paid resource is left running except those agreed. |
 | O4 | **Secure by design** | Every NFR1 security requirement is met and shown: a bundle not signed by the project is refused by a device; device traffic uses mutual TLS with the device's own certificate; no private key is in the repository or in a long-lived cloud credential; every bucket is private and encrypted. |
@@ -77,7 +83,7 @@ every device in the field, so it is the first thing an attacker would target.
 | # | Requirement |
 |---|---|
 | FR1 | Build a Linux image for the Raspberry Pi 4 and its update bundles in CI, in five variants (green, blue and three red images). |
-| FR2 | Install an update into the inactive slot of an A/B layout and activate it by an atomic switch. |
+| FR2 | Install an update of the whole operating system image (kernel and root file system) into the inactive slot of an A/B layout and activate it by an atomic switch; the data partition is kept. |
 | FR3 | Fall back to the previous slot automatically when a new image does not boot or fails its health check; mark a slot good only after the health check passes. |
 | FR4 | Switch a device back to its previous slot on request (manual rollback). |
 | FR5 | Give every device its own identity at first boot (provisioning by claim), with one image for the whole fleet. |
@@ -117,6 +123,8 @@ produce. The architecture is in [README, Architecture](../README.md#architecture
 
 - A product placed on the market, certification, or legal compliance with the
   CRA, UN R156 or NIS2 (the demo produces the evidence only).
+- Updating the firmware and bootloader on the boot partition: an update
+  replaces everything after the bootloader (kernel and root file system).
 - A hardware watchdog on the device (decided in #64; see [README, Device
   image](../README.md#device-image)).
 - Always-on paid cloud resources, unless the sponsor agrees to one.
