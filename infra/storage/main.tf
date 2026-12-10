@@ -2,7 +2,8 @@
 # Storage of demoOTA: three private buckets with different lifetimes.
 #
 #   artifacts  RAUC bundles, SBOMs, CVE reports  versioned, kept
-#              (branch builds under branches/ expire)
+#              (branch builds under branches/ expire; releases under
+#              release/ are locked, then expire: release_retention_days)
 #   cache      Yocto downloads and sstate        expires, destroyable
 #   records    audit log, per-device results     versioned, kept long-term
 #
@@ -76,6 +77,34 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
       days = var.branch_outputs_days
     }
   }
+
+  # Releases (docs/releasing.md): kept release_retention_days, then
+  # expired. Each object is locked (Object Lock, governance mode) for the
+  # same time when it is uploaded, so the expiry leaves a delete marker
+  # and the locked version goes only after its lock has ended (rule
+  # above). The release job reads the days from this rule.
+  rule {
+    id     = "expire-releases"
+    status = "Enabled"
+    filter {
+      prefix = "release/"
+    }
+
+    expiration {
+      days = var.release_retention_days
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.artifacts]
+}
+
+# Object Lock without a default retention: only the release job sets a
+# lock, on each object it uploads under release/ (scripts/release.sh).
+# Builds and branch builds stay unlocked. Once on, Object Lock can't be
+# turned off for the bucket.
+resource "aws_s3_bucket_object_lock_configuration" "artifacts" {
+  bucket              = aws_s3_bucket.artifacts.id
+  object_lock_enabled = "Enabled"
 
   depends_on = [aws_s3_bucket_versioning.artifacts]
 }

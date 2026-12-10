@@ -11,7 +11,7 @@ State: `s3://demo-ota-tfstate-<account ID>/storage/terraform.tfstate`.
 
 | Bucket | Holds | Versioning | Lifecycle | Destroy |
 |---|---|---|---|---|
-| `demo-ota-artifacts-<account ID>` | RAUC bundles, SBOMs, CVE reports; outputs of branch builds under `branches/` ([build](../build/README.md)) | on | old versions expire after 7 days (`artifacts_noncurrent_days`); `branches/` objects expire after 7 days (`branch_outputs_days`), so a branch build is gone after 14 days at most | `prevent_destroy`, kept |
+| `demo-ota-artifacts-<account ID>` | RAUC bundles, SBOMs, CVE reports; outputs of branch builds under `branches/` ([build](../build/README.md)); releases under `release/R<x.y.z>/` ([releasing](../../docs/releasing.md)) | on, with Object Lock | old versions expire after 7 days (`artifacts_noncurrent_days`); `branches/` objects expire after 7 days (`branch_outputs_days`), so a branch build is gone after 14 days at most; `release/` objects are locked and expire after 1095 days (`release_retention_days`, see below) | `prevent_destroy`, kept |
 | `demo-ota-cache-<account ID>` | Yocto downloads and sstate | off | objects expire 30 days after creation (`cache_expiration_days`) | `force_destroy`, `make storage-destroy-cache` |
 | `demo-ota-records-<account ID>` | rollout audit log, per-device update results | on | none: kept long-term | `prevent_destroy`, kept |
 
@@ -33,6 +33,25 @@ the TLS-only policy allows. There is no public access.
 S3 lifecycle rules count days from when an object was created, not from
 its last read. A cache object that is still in use therefore also
 expires after 30 days, and the next build uploads it again.
+
+### Releases: Object Lock
+
+The artifacts bucket has S3 Object Lock turned on, without a default
+retention: builds and branch builds are not locked. Only the release job
+([docs/releasing.md](../../docs/releasing.md)) locks what it uploads
+under `release/`, in **governance** mode, until the upload date plus
+`release_retention_days`. It reads that number from the lifecycle rule
+`expire-releases`, so the variable is the only place it is set.
+
+- A locked version can't be deleted or overwritten until its lock ends.
+  A principal with `s3:BypassGovernanceRetention` (the account admin, no
+  CI role) can still remove it early.
+- After `release_retention_days` the rule adds a delete marker; the
+  locked version itself goes `artifacts_noncurrent_days` later, when its
+  lock has ended.
+- Object Lock can't be turned off for a bucket once it is on, and locked
+  versions keep the bucket from being deleted until their locks end
+  (`prevent_destroy` keeps it anyway).
 
 ## How it is applied
 
