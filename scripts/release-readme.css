@@ -1,0 +1,11 @@
+/* README.md as PDF for a release (scripts/release.sh readme-pdf) */
+body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 10.5pt; line-height: 1.4; max-width: none; margin: 0 1.5cm; color: #111; }
+p.release { color: #555; font-size: 9pt; border-bottom: 1px solid #ccc; padding-bottom: 0.3em; }
+h1, h2, h3 { page-break-after: avoid; }
+table { border-collapse: collapse; margin: 0.8em 0; font-size: 9pt; }
+th, td { border: 1px solid #bbb; padding: 0.25em 0.5em; vertical-align: top; }
+th { background: #f0f0f0; }
+code { font-size: 9pt; }
+pre { background: #f6f6f6; padding: 0.6em; white-space: pre-wrap; font-size: 8.5pt; }
+img { max-width: 100%; page-break-inside: avoid; }
+@page { size: A4; margin: 1.5cm 0; }

@@ -15,7 +15,9 @@ architecture, scenarios and roadmap.
   not duplicate logic in workflow YAML.
 - **Traceable.** Every release and rollout leaves evidence (SBOM, signed
   bundle, audit log, per-device result); see README "Compliance and
-  traceability".
+  traceability". Releases are `R<x.y.z>` tags of `main` made by the
+  Release workflow, `R0.y.z` until the roadmap is done, `R1.0.0` at its
+  end (`docs/releasing.md`).
 - **No secrets in the repo.** CI reaches cloud providers through OIDC (no
   long-lived keys); signing keys and tokens are GitHub secrets.
 

@@ -37,3 +37,13 @@ variable "branch_outputs_days" {
   type        = number
   default     = 7
 }
+
+variable "release_retention_days" {
+  description = <<-EOT
+    Days a release (artifacts bucket, release/) is kept: each object is
+    locked (governance mode) for this long when it is uploaded, and a
+    lifecycle rule expires it afterwards (docs/releasing.md)
+  EOT
+  type        = number
+  default     = 1095
+}

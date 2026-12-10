@@ -6,12 +6,13 @@
 #   tier 1 requests: PUT, COPY, POST, LIST    tier 2: GET and others
 version: 0.1
 resource_usage:
-  # RAUC bundles, SBOMs, CVE reports: a few releases kept (~5 GB), plus
-  # branch builds (branches/): a few GB, gone 7 days after expiry
-  # (current version 7 days, then the noncurrent version 7 days)
+  # RAUC bundles, SBOMs, CVE reports of main builds (~5 GB), plus branch
+  # builds (branches/): a few GB, gone 7 days after expiry (current version
+  # 7 days, then the noncurrent version 7 days), plus releases (release/,
+  # #98): ~1 GB each, kept release_retention_days; ~5 of them (~5 GB)
   aws_s3_bucket.artifacts:
     standard:
-      storage_gb: 8
+      storage_gb: 13
       monthly_tier_1_requests: 1000
       monthly_tier_2_requests: 10000
   # Yocto downloads and sstate: a few builds a month

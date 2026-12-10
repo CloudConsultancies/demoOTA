@@ -311,6 +311,50 @@ sdcard-upload: ## Upload the card with its data, add it to the build-info file, 
 wifi-github-secrets: ## Store the fleet's Wi-Fi from WIFI_FILE (default ~/demo-ota-wifi.env) as GitHub secrets/variable
 	scripts/sdcard-data.sh github-secrets
 
+# --- Releases (CI: Release workflow; docs/releasing.md) ---------------------
+# One target per step, in the order the workflow runs them. RELEASE_VERSION
+# is x.y.z, the tag R<x.y.z>; RELEASE_COMMIT (default HEAD) is tagged,
+# RELEASE_BUILD_COMMIT (default RELEASE_COMMIT) is the main build released.
+# They reach the script through the environment, never as recipe text: the
+# version is a workflow input.
+export RELEASE_VERSION RELEASE_COMMIT RELEASE_BUILD_COMMIT RELEASE_BUILT RELEASE_DIR
+
+.PHONY: release-check
+release-check: ## Check RELEASE_VERSION (x.y.z): new, higher than the newest R* tag, run on main
+	scripts/release.sh check
+
+.PHONY: release-find-build
+release-find-build: ## Print the newest complete main build commit that is current for HEAD, or nothing (role demo-ota-release)
+	@scripts/release.sh find-build
+
+.PHONY: release-collect
+release-collect: ## Download the release artefacts of the build and check them against its build-info files (role demo-ota-release)
+	scripts/release.sh collect
+
+.PHONY: release-readme-pdf
+release-readme-pdf: ## README.md as PDF (pandoc, headless Chrome)
+	scripts/release.sh readme-pdf
+
+.PHONY: release-manifest
+release-manifest: ## Write the release manifest and the GitHub release notes
+	scripts/release.sh manifest
+
+.PHONY: release-upload
+release-upload: ## Upload the release to release/R<x.y.z>/, new objects only, locked (role demo-ota-release)
+	scripts/release.sh upload
+
+.PHONY: release-tag
+release-tag: ## Tag RELEASE_COMMIT as R<x.y.z> (annotated) and push the tag
+	scripts/release.sh tag
+
+.PHONY: release-github
+release-github: ## Create the GitHub release of the tag with the files that may be public
+	scripts/release.sh github-release
+
+.PHONY: release-tag-ruleset
+release-tag-ruleset: ## Create the ruleset that protects R* tags from deletion and moves (repo admin, once)
+	scripts/release.sh tag-ruleset
+
 # --- Yocto image (kas) ------------------------------------------------------
 # The image is built only on the EC2 builder (scripts/build-host.sh), which sets the work,
 # download and sstate directories (the caches synced from S3). Upstream

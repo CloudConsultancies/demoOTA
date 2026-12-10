@@ -39,7 +39,10 @@ updates.
    are also kept in S3. The host signs the bundle with a throwaway key only; a
    separate job in the `release` environment re-signs it with the release key
    ([docs/signing.md](docs/signing.md#how-ci-signs)).
-2. The *release* workflow publishes a signed release (bundle, SBOM, CVE report) from S3.
+2. The *release* workflow, started by hand with a version, tags `main` as `R<x.y.z>`
+   and copies the build's signed bundle, SD card image, SBOM and CVE report to
+   `release/` in S3, locked for a fixed time, with a GitHub release
+   ([docs/releasing.md](docs/releasing.md)).
 3. The *rollout* or *rollback* workflow creates a job in the fleet backend for a device
    group, for example the canary first, then the rest.
 4. Each Pi keeps an outbound MQTT/TLS connection to AWS IoT Core. When it gets a
@@ -244,10 +247,10 @@ vehicles) and NIS2 (operators of essential services).
 
 | Evidence | How the demo produces it |
 |---|---|
-| SBOM for every release | Yocto `create-spdx` (SPDX) for every build, stored with the bundle in the artifacts bucket: `builds/<stamp>/<variant>/demo-ota-rpi4-<variant>-sbom_<stamp>.spdx.tar.zst`, its SHA-256 in the build-info file ([outputs](infra/build/README.md#what-ends-up-in-s3)); published with a release later |
+| SBOM for every release | Yocto `create-spdx` (SPDX) for every build, stored with the bundle in the artifacts bucket: `builds/<stamp>/<variant>/demo-ota-rpi4-<variant>-sbom_<stamp>.spdx.tar.zst`, its SHA-256 in the build-info file ([outputs](infra/build/README.md#what-ends-up-in-s3)); green's and blue's are part of every release and attached to its GitHub release ([releasing](docs/releasing.md#release-artefacts)) |
 | Known vulnerabilities | Yocto `cve-check` for every build: the image's report (`-cve_<stamp>.json`) and a summary (`-cve-summary_<stamp>.md`: unpatched CVEs by severity) next to the SBOM, hashes in the build-info file; a short version is in the Build workflow's job summary. Evidence, not a gate. Kernel CVEs are assessed by version against the kernel's own CVE records: those fixed in a stable release of our kernel line (6.12) up to ours count as patched; the data's commit and date are in the build-info file ([yocto/README.md](yocto/README.md#kernel-cves)) |
-| Integrity / provenance | signed RAUC bundle; hash and git commit in the release metadata |
-| Release record | GitHub release: version, changelog, SBOM, whether it is a security fix |
+| Integrity / provenance | signed RAUC bundle; each released file checked against the SHA-256 in its build-info file; release manifest with the SHA-256 of every file, the tagged commit and the build's commit and stamp; release files locked in S3 (Object Lock) for `release_retention_days` ([releasing](docs/releasing.md)) |
+| Release record | annotated git tag `R<x.y.z>` and GitHub release: version, changelog, SBOM, CVE summary, manifest ([releasing](docs/releasing.md)); whether it is a security fix is not marked yet |
 | Rollout audit log | who started or approved the rollout, target group, timestamps |
 | Per-device update record | device, from/to version, slot, result (success / rolled back / failed), stored in S3 |
 | Failed-update incident record | an aborted rollout opens a GitHub issue automatically, with the per-device results and logs, a postmortem template, and a check whether the failure has a security impact (that would make it reportable under the CRA) |
@@ -294,6 +297,8 @@ scripts/     helpers called by the Makefile
 Work is planned as GitHub issues (templates: task, bug, demo scenario) and implemented on
 `issue/N-short-name` branches, one pull request per issue. See
 [.claude/CLAUDE.md](.claude/CLAUDE.md) for the full workflow and conventions.
+Releases are numbered `R<x.y.z>` and made with the Release workflow; `R1.0.0`
+marks the end of the roadmap ([docs/releasing.md](docs/releasing.md)).
 
 The project's mandate (purpose, measurable objectives, scope, milestones,
 budget, roles and the project manager's authority) is set out in the

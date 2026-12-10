@@ -29,7 +29,7 @@ locals {
 
   # Roles the freeze is attached to: everything that can start demoOTA
   # resources from CI. The plan role is read-only and stays as it is.
-  frozen_roles = concat([local.apply_role_name], [for k in local.build_kinds : k.role_name])
+  frozen_roles = concat([local.apply_role_name, local.release_role_name], [for k in local.build_kinds : k.role_name])
 
   # Services whose reads and deletes stay allowed while frozen: those
   # demoOTA uses (var.named_services) plus the global ones
@@ -217,6 +217,7 @@ resource "aws_budgets_budget_action" "freeze" {
   depends_on = [
     aws_iam_role.apply,
     aws_iam_role.build,
+    aws_iam_role.release,
     aws_iam_role_policy.budget_action,
   ]
 
