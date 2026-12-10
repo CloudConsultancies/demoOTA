@@ -1,0 +1,129 @@
+name: Release
+
+# Makes release R<x.y.z> of main's HEAD (#98, docs/releasing.md). Run by
+# hand on main with the version x.y.z. All logic is in make targets
+# (scripts/release.sh).
+#   check:    the version is x.y.z, new, higher than the newest R* tag, the
+#             run is on main and no Build of the commit is running; then
+#             looks for the newest complete main build that is current
+#             (no image path of the Build workflow changed since). Role
+#             demo-ota-release.
+#   build:    only if there is none: the Build workflow for this commit, a
+#             regular main build with the S3 caches (and its sign and
+#             publish jobs).
+#   release:  copies the build's release artefacts to
+#             release/R<x.y.z>/ in the artifacts bucket (checked against
+#             the build-info files, new objects only, Object Lock in
+#             governance mode for release_retention_days of infra/storage),
+#             with the README as PDF and a manifest; then tags the commit
+#             and creates the GitHub release with the files that may be
+#             public. Role demo-ota-release; GITHUB_TOKEN for the tag.
+# A failed release job can be re-run: what is already uploaded with the
+# same SHA-256, the tag and the GitHub release are kept.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version x.y.z (the tag is Rx.y.z)"
+        required: true
+        type: string
+
+permissions: {}
+
+# One release at a time. Its build, if any, also waits for the build slot
+# (concurrency group of the Build workflow).
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the version and find the build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+    outputs:
+      build_commit: ${{ steps.find.outputs.build_commit }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The history for the build search, the tags for the version
+          fetch-depth: 0
+      - name: Check the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make release-check
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Find a current main build
+        id: find
+        run: |
+          commit=$(make -s release-find-build)
+          echo "build_commit=$commit" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: check
+    if: needs.check.outputs.build_commit == ''
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+
+  release:
+    name: Release R${{ inputs.version }}
+    needs: [check, build]
+    # After the build, or without one when a current build was found
+    if: >-
+      always() && needs.check.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_COMMIT: ${{ github.sha }}
+      RELEASE_BUILD_COMMIT: ${{ needs.check.outputs.build_commit || github.sha }}
+      RELEASE_BUILT: ${{ needs.check.outputs.build_commit == '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: No signing key outside the release environment
+        env:
+          RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
+        run: make signing-key-absent
+      - name: Install pandoc
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pandoc
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: make release-collect
+      - run: make release-readme-pdf
+      - run: make release-manifest
+      - run: make release-upload
+      - name: Tag the commit
+        run: make release-tag
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make release-github
+      - name: Job summary
+        run: cat build/release/notes.md >> "$GITHUB_STEP_SUMMARY"

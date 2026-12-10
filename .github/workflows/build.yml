@@ -35,6 +35,9 @@ name: Build
 # commit, if there is one, so it starts from the launch templates that
 # commit applies; a failed Infra run stops it before AWS.
 # Pull requests start no builds: run this workflow on the issue branch.
+# The Release workflow calls this workflow (workflow_call) when no current
+# main build exists; it then runs as a main build of the release's commit,
+# with the same caches (docs/releasing.md).
 on:
   push:
     branches: [main]
@@ -49,6 +52,7 @@ on:
       - "scripts/cve-summary.py"
       - ".github/workflows/build.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
