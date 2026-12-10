@@ -10,6 +10,7 @@ output "github_variables" {
     AWS_BOUNDARY_POLICY       = aws_iam_policy.boundary.arn
     AWS_BUILD_ROLE_ARN        = aws_iam_role.build["main"].arn
     AWS_BUILD_BRANCH_ROLE_ARN = aws_iam_role.build["branch"].arn
+    AWS_RELEASE_ROLE_ARN      = aws_iam_role.release.arn
   }
 }
 
