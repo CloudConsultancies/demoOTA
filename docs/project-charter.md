@@ -43,22 +43,20 @@ There is no separate business case; this section stands in for it.
 
 ## Measurable objectives and success criteria
 
-Each objective is one of the [OTA scenarios](../README.md#ota-scenarios), or
-a property every scenario must have. An objective is met when its success
+The main objective (O1) is the fleet rollout with automatic rollback; its
+success criterion is the set of [OTA scenarios](../README.md#ota-scenarios)
+with the green, blue and red images. The other objectives are properties the
+whole project must have. An objective is met when its success
 criterion is shown on real hardware from a GitHub Actions run, with no hands
 on the device beyond power and the first flashing.
 
 | # | Objective | Success criterion (measure) |
 |---|---|---|
-| O1 | **Regular update** | Blue rolled out to a device running green: the device installs into the other slot, reboots and the web app shows blue; the update is reported as succeeded. |
-| O2 | **Manual rollback** | The rollback workflow switches a device back to its previous slot; the web app shows the previous image (green). |
-| O3 | **Automatic rollback** | Each of the three red images (red-boot, red-app-init, red-app-run) rolled out to a device on green or blue: the device falls back to the image it ran before, `/diag` shows the red slot as bad with the reason, and a failed update is reported. 3 of 3 variants pass. |
-| O4 | **Staged fleet rollout** | Blue rolled out to a fleet of at least two devices: the canary group updates first, then the rest; the status of every device is visible. |
-| O5 | **Aborted fleet rollout** | Red-boot rolled out with the canary first: the canary rolls back automatically, the failure threshold stops the rollout, no other device is touched, and an incident issue is opened. |
-| O6 | **Evidence for every release** | Every build stores an SBOM, a CVE report and a signed bundle; every rollout leaves an audit log and a per-device result ([Compliance and traceability](../README.md#compliance-and-traceability)). 100 % of releases and rollouts used in the demo. |
-| O7 | **Cost within budget** | Monthly cloud spend stays under the cap (see [Pre-approved financial resources](#pre-approved-financial-resources)), and after a demo no paid resource is left running except those agreed. |
-| O8 | **Secure by design** | Every NFR1 security requirement is met and shown: a bundle not signed by the project is refused by a device; device traffic uses mutual TLS with the device's own certificate; no private key is in the repository or in a long-lived cloud credential; every bucket is private and encrypted. |
-| O9 | **Repeatable** | A demo can be rebuilt and rerun from `main` through `make` targets and CI only, with no long-lived cloud keys. |
+| O1 | **Fleet rollout with automatic rollback on failure** | All five [OTA scenarios](../README.md#ota-scenarios) pass:<br>1. *Regular update:* blue rolled out to a device running green; it installs into the other slot, reboots, the web app shows blue and the update is reported as succeeded.<br>2. *Manual rollback:* the rollback workflow switches the device back to its previous slot; the web app shows green.<br>3. *Automatic rollback:* each red image (red-boot, red-app-init, red-app-run) rolled out to a device on green or blue; the device falls back to the image it ran before, `/diag` shows the red slot as bad with the reason, and a failed update is reported. 3 of 3 variants pass.<br>4. *Staged fleet rollout:* blue rolled out to at least two devices; the canary group updates first, then the rest, and every device's status is visible.<br>5. *Aborted fleet rollout:* red-boot rolled out canary first; the canary rolls back automatically, the failure threshold stops the rollout, no other device is touched, and an incident issue is opened. |
+| O2 | **Evidence for every release** | Every build stores an SBOM, a CVE report and a signed bundle; every rollout leaves an audit log and a per-device result ([Compliance and traceability](../README.md#compliance-and-traceability)). 100 % of releases and rollouts used in the demo. |
+| O3 | **Cost within budget** | Monthly cloud spend stays under the cap (see [Pre-approved financial resources](#pre-approved-financial-resources)), and after a demo no paid resource is left running except those agreed. |
+| O4 | **Secure by design** | Every NFR1 security requirement is met and shown: a bundle not signed by the project is refused by a device; device traffic uses mutual TLS with the device's own certificate; no private key is in the repository or in a long-lived cloud credential; every bucket is private and encrypted. |
+| O5 | **Repeatable** | A demo can be rebuilt and rerun from `main` through `make` targets and CI only, with no long-lived cloud keys. |
 
 ## High-level requirements
 
@@ -151,8 +149,8 @@ dates. The status is as of the charter version below.
 | M1 Image build | Yocto + RAUC built in CI, image variants, web app, SBOM and CVE report | #18–#24, #30, #52, #54 | Done |
 | M2 Device update | A/B layout, boot counting, health check, USB boot | #47, #49, #64 | Done |
 | M3 Fleet backend | IoT Core Jobs, provisioning by claim, device agent, rollout and rollback workflows, fleet status | #69, #71–#74, #92 done; #75, #76, #77 open | In progress |
-| M4 Scenarios | Regular update, manual rollback, automatic rollback (O1–O3) | not yet created | Planned |
-| M5 Fleet scenarios | Staged and aborted rollout, second device, audit log, incident record (O4–O6) | not yet created | Planned |
+| M4 Scenarios | Regular update, manual rollback, automatic rollback (O1, scenarios 1–3) | not yet created | Planned |
+| M5 Fleet scenarios | Staged and aborted rollout, second device, audit log, incident record (O1, scenarios 4–5; O2) | not yet created | Planned |
 | Closure | Exit criteria met, teardown checked | | Planned |
 
 ## Overall project risk
@@ -256,7 +254,7 @@ spending over the cap.
 
 **Close the project when:**
 
-1. Objectives O1–O9 are met and the evidence of their last demo run is stored.
+1. Objectives O1–O5 are met and the evidence of their last demo run is stored.
 2. The documentation and the scenario runbooks match the code.
 3. The teardown is checked: no paid resource runs except those the sponsor
    agreed to keep.
@@ -269,7 +267,7 @@ resources as at closure.
 
 ## Approval requirements
 
-- **Success** means objectives O1–O9 are met as measured above.
+- **Success** means objectives O1–O5 are met as measured above.
 - **Who decides success:** the sponsor, after a demo run, against the
   objectives table.
 - **Who approves the project and this charter:** the sponsor. A change to the
