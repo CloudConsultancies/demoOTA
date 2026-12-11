@@ -5,7 +5,8 @@ A rollout or a rollback is an **AWS IoT job** for a thing group (README,
 the device agent `demo-ota-agent` receives the job, installs the bundle
 with RAUC, reboots, and reports the result to AWS IoT once the health
 check has decided (#74). This page is the contract between the workflows
-that create jobs (rollout #75, rollback #76) and the agent.
+that create jobs (rollout, [rollout.md](rollout.md); rollback #76) and
+the agent.
 
 The agent's provisioning and identity: [provisioning.md](provisioning.md).
 The health check and boot counting: [boot-media.md, Health check](boot-media.md#health-check).
@@ -56,7 +57,8 @@ the agent reports such a job FAILED with "not supported by this agent yet".
    while offline would otherwise be lost.
 2. **Already running that version:** it reports **SUCCEEDED** at once,
    with no download and no reboot. Canaries that already got the release
-   in the canary stage pass through the fleet stage this way (#75).
+   in the canary stage pass through the fleet stage this way
+   ([rollout.md](rollout.md#stages)).
 3. **IN_PROGRESS**, `statusDetails.phase` `downloading`. It downloads the
    bundle over HTTPS into `/data/demo-ota-agent/bundle.raucb`, trusting
    only the Amazon roots built into the agent, and checks its SHA-256.

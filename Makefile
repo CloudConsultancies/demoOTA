@@ -208,6 +208,29 @@ fleet-github-vars: ## Store the fleet outputs (IoT endpoint, claim certificate, 
 fleet-destroy: ## Remove the provisioned devices, then destroy infra/fleet (asks first)
 	$(FLEET_ENV) scripts/fleet.sh destroy
 
+# --- Fleet rollouts (CI: Rollout workflow; docs/rollout.md) -----------------
+# A signed bundle of a main build as an IoT job for one thing group, with
+# the AWS credentials in the environment (CI: role demo-ota-fleet). The
+# values reach the script through the environment, never as recipe text:
+# they are workflow inputs.
+# VARIANT has a default (green) for image builds: a rollout takes it only
+# when it is given, never the default.
+ROLLOUT_GROUP   ?= $(GROUP)
+ROLLOUT_VARIANT ?= $(if $(filter command line environment,$(origin VARIANT)),$(VARIANT))
+export ROLLOUT_GROUP ROLLOUT_VARIANT ROLLOUT_JOB_ID ROLLOUT_WAIT_MINUTES ROLLOUT_STARTED_BY BUILD_STAMP
+
+.PHONY: fleet-rollout
+fleet-rollout: ## Create the install job of VARIANT from main build BUILD_STAMP for GROUP (canary|fleet); ROLLOUT_JOB_ID optional
+	scripts/rollout.sh create
+
+.PHONY: fleet-rollout-wait
+fleet-rollout-wait: ## Wait for job ROLLOUT_JOB_ID; cancel it after ROLLOUT_WAIT_MINUTES (default 45); fail unless every device succeeded
+	scripts/rollout.sh wait
+
+.PHONY: fleet-rollout-summary
+fleet-rollout-summary: ## Print job ROLLOUT_JOB_ID and each device's result, from and to version as Markdown
+	@scripts/rollout.sh summary
+
 # The pre-provisioning hook with a fake IoT client: no AWS
 .PHONY: fleet-hook-test
 fleet-hook-test: ## Unit tests of the pre-provisioning hook (allow-list, roles, revoking older certificates)

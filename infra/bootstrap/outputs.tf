@@ -11,6 +11,7 @@ output "github_variables" {
     AWS_BUILD_ROLE_ARN        = aws_iam_role.build["main"].arn
     AWS_BUILD_BRANCH_ROLE_ARN = aws_iam_role.build["branch"].arn
     AWS_RELEASE_ROLE_ARN      = aws_iam_role.release.arn
+    AWS_FLEET_ROLE_ARN        = aws_iam_role.fleet.arn
   }
 }
 
