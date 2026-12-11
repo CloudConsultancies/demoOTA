@@ -10,7 +10,8 @@
 #   through URLs that IoT Jobs pre-signs with demo-ota-jobs-presign;
 # - create rollout jobs for demoOTA's thing groups, tagged, and read and
 #   cancel them (the workflow cancels a job that doesn't finish in time);
-# - read the job executions of demoOTA's things (the per-device result);
+# - read the executions of rollout jobs on demoOTA's things (the
+#   per-device result);
 # - pass demo-ota-jobs-presign to AWS IoT (presignedUrlConfig of a job).
 # Nothing else: no S3 writes, no thing or group changes, no job deletion.
 # ---------------------------------------------------------------------------
@@ -76,11 +77,15 @@ data "aws_iam_policy_document" "fleet" {
     resources = [local.rollout_jobs]
   }
 
-  # IAM authorizes DescribeJobExecution on the thing
+  # IAM authorizes DescribeJobExecution on the job and on the thing: with
+  # the thing alone it is AccessDenied on the job (first rollout run, #75)
   statement {
-    sid       = "ReadJobExecutions"
-    actions   = ["iot:DescribeJobExecution"]
-    resources = ["${local.iot_arn}:thing/${var.name_prefix}-*"]
+    sid     = "ReadJobExecutions"
+    actions = ["iot:DescribeJobExecution"]
+    resources = [
+      local.rollout_jobs,
+      "${local.iot_arn}:thing/${var.name_prefix}-*",
+    ]
   }
 
   statement {
