@@ -40,7 +40,7 @@ In short:
 | **RAUC** | only whether a bundle is accepted: its signature chains to the demoOTA CA, and its compatible string matches | `rauc install`: writes the slot not booted and makes it first in `BOOT_ORDER` with 3 tries; on request marks a slot good (tries back to 3) or bad (tries 0, out of `BOOT_ORDER`), or makes the other slot active; shows each slot's status | the boot counters in `uboot.env` (through `fw_setenv`); `/data/central.raucs`: what it installed into each slot (version, time, transaction) |
 | **`demo-ota-health`** | whether the booted slot is good | once per boot: checks the web app after 60 s; on a new slot also waits up to 300 s for the agent's connect to AWS IoT Core; then marks the slot good, or marks it bad and reboots, or only reboots | `/data/demo-ota-health/A` and `B`: the last result per slot (state, reason, boot ID, the install it passed with) |
 | **Device agent** `demo-ota-agent` | whether a job succeeded: from the booted slot and the health check's result | registers the device (once); connects to AWS IoT Core; gets jobs; downloads the bundle, runs `rauc install`, reboots; reports the result and updates the shadow | `/data/fleet/`: its key, certificate and thing name; `/data/demo-ota-agent/job.json`: the job across the reboot; `/run/demo-ota-agent/connected`: connected during this boot (read by the health check) |
-| **AWS IoT Core Jobs** (fleet backend) | which devices get which job: a thing group or one thing; for a rollout also the rate and the abort threshold (#75, planned) | hands the job document to each device, with a pre-signed URL for the bundle; collects each device's result | the job and one job execution per device (status, `statusDetails`); the device shadow: version, colour, slot, last job |
+| **AWS IoT Core Jobs** (fleet backend) | which devices get which job: a thing group or one thing; for a rollout also the abort threshold ([rollout.md](rollout.md)) | hands the job document to each device, with a pre-signed URL for the bundle; collects each device's result | the job and one job execution per device (status, `statusDetails`); the device shadow: version, colour, slot, last job |
 
 There are two settings called boot order: the Pi bootloader's, which picks
 the **disk**, and `BOOT_ORDER` in `uboot.env`, which picks the **slot**. On
@@ -100,9 +100,10 @@ need AWS. Steps 4–6 run on the device alone.
 
 1. **A job is created** in AWS IoT Core Jobs, for a thing group or one
    thing. Its job document says `install` and gives the version, the bundle's
-   URL (a pre-signed URL placeholder) and its SHA-256. Today the operator
-   creates it by hand (`aws iot create-job`). The rollout workflow
-   `rollout.yml` will create it (#75, planned).
+   URL (a pre-signed URL placeholder) and its SHA-256. The Rollout workflow
+   `rollout.yml` creates it, for the canary group first and then the
+   fleet ([rollout.md](rollout.md)). For tests the operator can also
+   create one by hand (`aws iot create-job`).
 2. **The agent gets the job** over MQTT (`notify-next`, then `$next/get`).
    If the device already runs that version, the agent reports SUCCEEDED at
    once.

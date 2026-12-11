@@ -169,6 +169,8 @@ for a thing group; a small agent on each device receives the job, runs
   shown in workflow summaries instead of a web UI.
 - **Job document and results:** what a job holds, what the agent does with it and
   what it reports: [docs/fleet-jobs.md](docs/fleet-jobs.md).
+- **Rolling out:** the Rollout workflow, canary group first, then the fleet, and
+  stops when an update fails: [docs/rollout.md](docs/rollout.md).
 
 Considered and rejected: **Eclipse hawkBit**. It is open source and built for fleets,
 with a web UI, rollout groups with error thresholds and a ready-made RAUC client. But

@@ -39,12 +39,13 @@ them when they provision.
 ### Groups
 
 Every device is in `demo-ota-fleet` and in exactly one role group:
-`demo-ota-canary` or `demo-ota-regular`. A staged rollout (#75) goes to
+`demo-ota-canary` or `demo-ota-regular`. A staged rollout goes to
 `demo-ota-canary` first, and to `demo-ota-fleet` only after the
-canaries succeed. The role comes from [fleet/devices.txt](../../fleet/devices.txt)
+canaries succeed ([docs/rollout.md](../../docs/rollout.md)). The role comes from [fleet/devices.txt](../../fleet/devices.txt)
 when a device provisions for the first time. A thing that exists
-already keeps its groups when it provisions again. Moving a device
-between role groups later is a `make` target in #75.
+already keeps its groups when it provisions again, so a device keeps
+the role it got first. The demo has no step to move a device between
+role groups (#75): change its groups in the AWS IoT console if needed.
 
 The template cannot add a group conditionally: the docs list no
 `Conditions` or `Fn::If`. So every device gets a role group, which the
@@ -121,7 +122,7 @@ make fleet-github-vars            # repository variables (below), after the firs
 | `FLEET_IOT_ENDPOINT` | the account's IoT data endpoint (ATS) | the device agent, through the SD card image ([docs/provisioning.md](../../docs/provisioning.md)) |
 | `FLEET_PROVISIONING_TEMPLATE` | `demo-ota-claim` | the device agent, through the SD card image |
 | `FLEET_CLAIM_CERT` | the claim certificate (PEM) | the SD card image, with `FLEET_CLAIM_KEY` |
-| `FLEET_JOBS_PRESIGN_ROLE_ARN` | `demo-ota-jobs-presign` | rollout jobs (#75): the `presignedUrlConfig` of an install job ([docs/fleet-jobs.md](../../docs/fleet-jobs.md#install)) |
+| `FLEET_JOBS_PRESIGN_ROLE_ARN` | `demo-ota-jobs-presign` | rollout jobs ([docs/rollout.md](../../docs/rollout.md)): the `presignedUrlConfig` of an install job ([docs/fleet-jobs.md](../../docs/fleet-jobs.md#install)) |
 
 The bootstrap must allow the stack first: run `make bootstrap-plan`,
 `make bootstrap-validate` and `make bootstrap-apply` once with this

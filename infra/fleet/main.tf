@@ -254,8 +254,8 @@ resource "aws_iot_provisioning_template" "claim" {
 
   # Role is always set by the hook from fleet/devices.txt (the device
   # cannot choose it); SerialNumber is normalised by the hook. A thing
-  # that exists already (a re-flashed Pi) keeps its groups: moving a
-  # device between role groups is a make target (#75).
+  # that exists already (a re-flashed Pi) keeps its groups: a device
+  # keeps the role it got when it first provisioned (#75).
   template_body = jsonencode({
     Parameters = {
       SerialNumber                = { Type = "String" }
