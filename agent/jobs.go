@@ -15,6 +15,12 @@ package main
 //     counting or the health check fell back): FAILED with the reason.
 //     The new slot booted and its health check failed: nothing yet; the
 //     health check reboots, and step 4 runs again in the old slot.
+//
+// A rollback job (#76) switches to the slot not booted, if RAUC sees it
+// as good, and is decided after the reboot as an install is (step 4):
+//
+//  1. The other slot is not good (rauc status): FAILED, nothing changes.
+//  2. IN_PROGRESS, rauc status mark-active other, save job.json, reboot.
 
 import (
 	"context"
@@ -39,7 +45,7 @@ const (
 // Operations of the job document
 const (
 	OpInstall  = "install"
-	OpRollback = "rollback" // carried out from #76 on
+	OpRollback = "rollback"
 )
 
 // Job execution states the agent reports (AWS IoT Jobs)
@@ -52,6 +58,7 @@ const (
 // Phases of the current job, in the status file
 const (
 	PhaseDownloading = "downloading"
+	PhaseSwitching   = "switching slots" // rollback: rauc status mark-active
 	PhaseInstalling  = "installing"
 	PhaseRebooting   = "rebooting"
 	PhaseHealthCheck = "waiting for the health check"
@@ -108,19 +115,25 @@ type jobExecution struct {
 	JobDocument json.RawMessage `json:"jobDocument"`
 }
 
-// PendingJob is job.json: an installed job waiting for the reboot and the
-// health check. Written just before the reboot, removed once the result
-// reached AWS IoT.
+// PendingJob is job.json: an installed job or a rollback waiting for the
+// reboot and the health check. Written just before the reboot, removed
+// once the result reached AWS IoT.
 type PendingJob struct {
-	JobID       string `json:"job_id"`
+	JobID string `json:"job_id"`
+	// install (also when empty: job.json of agents before #76) or rollback
+	Operation string `json:"operation,omitempty"`
+	// ToVersion: for a rollback, the bundle version RAUC knows for the
+	// slot; empty for a slot with the flashed image
 	FromVersion string `json:"from_version"`
 	ToVersion   string `json:"to_version"`
 	FromSlot    string `json:"from_slot"`
 	ToSlot      string `json:"to_slot"`
-	// The boot in which rauc install ran: the same boot ID after a
-	// restart of the agent means the reboot has not happened yet
+	// The boot in which rauc install (rollback: mark-active) ran: the same
+	// boot ID after a restart of the agent means the reboot has not
+	// happened yet
 	InstallBootID string `json:"install_boot_id"`
-	// boot_id in the new slot's health file before the install: a result
+	// boot_id in the new slot's health file before the install or the
+	// switch: a result
 	// with this boot ID is older than the job (the Pi has no clock that
 	// survives a reboot, so times can't tell)
 	StaleHealthBootID string `json:"stale_health_boot_id,omitempty"`
@@ -248,7 +261,7 @@ func (j *jobs) run(ctx context.Context, dev Device, ex jobExecution) error {
 
 	switch {
 	case doc.Operation == OpRollback:
-		return j.end(ctx, ex.JobID, dev, outcome{JobFailed, details(doc.Operation, dev.Version, "", dev.Slot, "", "rollback is not supported by this agent yet (#76)")})
+		return j.rollback(ctx, dev, ex.JobID)
 	case doc.Version == dev.Version:
 		return j.end(ctx, ex.JobID, dev, outcome{JobSucceeded, details(doc.Operation, dev.Version, doc.Version, dev.Slot, dev.Slot, "already running "+doc.Version+"; nothing installed")})
 	case otherSlot(dev.Slot) == "":
@@ -259,20 +272,8 @@ func (j *jobs) run(ctx context.Context, dev Device, ex jobExecution) error {
 		return j.end(ctx, ex.JobID, dev, outcome{JobFailed, details(doc.Operation, dev.Version, doc.Version, dev.Slot, to, reason)})
 	}
 
-	// A rejected update: the job was cancelled or timed out meanwhile
 	inProgress := func(phase string) (bool, error) {
-		a.setPhase(phase)
-		d := details(doc.Operation, dev.Version, doc.Version, dev.Slot, to, "")
-		delete(d, "reason")
-		d["phase"] = phase
-		err := j.update(ctx, ex.JobID, JobInProgress, d)
-		var rej *Rejected
-		if errors.As(err, &rej) {
-			log.Printf("job %s: no longer ours (%v); dropped", ex.JobID, err)
-			a.setJob(nil)
-			return false, nil
-		}
-		return err == nil, err
+		return j.progress(ctx, ex.JobID, details(doc.Operation, dev.Version, doc.Version, dev.Slot, to, ""), phase)
 	}
 	if ok, err := inProgress(PhaseDownloading); !ok {
 		return err
@@ -314,7 +315,7 @@ func (j *jobs) run(ctx context.Context, dev Device, ex jobExecution) error {
 	}
 
 	p := &PendingJob{
-		JobID: ex.JobID, FromVersion: dev.Version, ToVersion: doc.Version, FromSlot: dev.Slot, ToSlot: to,
+		JobID: ex.JobID, Operation: OpInstall, FromVersion: dev.Version, ToVersion: doc.Version, FromSlot: dev.Slot, ToSlot: to,
 		InstallBootID: dev.BootID, StaleHealthBootID: stale, InstalledAt: a.Now().UTC().Format(time.RFC3339),
 	}
 	if err := savePending(a.StateDir, p); err != nil {
@@ -328,12 +329,100 @@ func (j *jobs) run(ctx context.Context, dev Device, ex jobExecution) error {
 	return j.reboot(ex.JobID)
 }
 
+// progress reports IN_PROGRESS with the phase. false, nil: the update
+// was rejected, the job was cancelled or timed out meanwhile; dropped.
+func (j *jobs) progress(ctx context.Context, id string, d map[string]string, phase string) (bool, error) {
+	j.a.setPhase(phase)
+	delete(d, "reason")
+	d["phase"] = phase
+	err := j.update(ctx, id, JobInProgress, d)
+	var rej *Rejected
+	if errors.As(err, &rej) {
+		log.Printf("job %s: no longer ours (%v); dropped", id, err)
+		j.a.setJob(nil)
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// rollback switches to the slot not booted if RAUC sees it as good, and
+// reboots; finish reports the result after the reboot (#76).
+func (j *jobs) rollback(ctx context.Context, dev Device, id string) error {
+	a := j.a
+	to := otherSlot(dev.Slot)
+	if to == "" {
+		return j.end(ctx, id, dev, outcome{JobFailed, details(OpRollback, dev.Version, "", "", "", "not booted from a RAUC slot (no rauc.slot=A or B on the kernel command line)")})
+	}
+	rctx, cancel := context.WithTimeout(ctx, raucTimeout)
+	slots, err := a.System.Slots(rctx)
+	cancel()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return j.end(ctx, id, dev, outcome{JobFailed, details(OpRollback, dev.Version, "", dev.Slot, to, err.Error())})
+	}
+	other, ok := slots[to]
+	fail := func(reason string) error {
+		return j.end(ctx, id, dev, outcome{JobFailed, details(OpRollback, dev.Version, other.Version, dev.Slot, to, reason)})
+	}
+	switch {
+	case !ok:
+		return fail(fmt.Sprintf("rauc status shows no slot %s", to))
+	case other.BootStatus != "good":
+		status := other.BootStatus
+		if status == "" {
+			status = "unknown"
+		}
+		return fail(fmt.Sprintf("slot %s is not good (boot status %s): nothing to roll back to; nothing changed, still running %s in slot %s",
+			to, status, dev.Version, dev.Slot))
+	}
+	a.setJob(&JobStatus{ID: id, Operation: OpRollback, FromVersion: dev.Version, ToVersion: other.Version})
+	log.Printf("job %s: rollback from slot %s (%s) to slot %s (%s)", id, dev.Slot, dev.Version, to, other.Version)
+	d := func() map[string]string { return details(OpRollback, dev.Version, other.Version, dev.Slot, to, "") }
+	if ok, err := j.progress(ctx, id, d(), PhaseSwitching); !ok {
+		return err
+	}
+	j.shadow(ctx, dev, &LastJob{ID: id, Operation: OpRollback, Result: JobInProgress, FromVersion: dev.Version, ToVersion: other.Version})
+
+	// Before the switch: job.json must be writable afterwards
+	if err := os.MkdirAll(a.StateDir, 0o700); err != nil {
+		return fail("state directory: " + err.Error())
+	}
+	stale := ""
+	if h, err := readHealth(a.HealthDir, to); err == nil && h != nil {
+		stale = h.BootID
+	}
+	mctx, cancel := context.WithTimeout(ctx, raucTimeout)
+	err = a.System.MarkActiveOther(mctx)
+	cancel()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return fail(err.Error())
+	}
+	p := &PendingJob{
+		JobID: id, Operation: OpRollback, FromVersion: dev.Version, ToVersion: other.Version, FromSlot: dev.Slot, ToSlot: to,
+		InstallBootID: dev.BootID, StaleHealthBootID: stale, InstalledAt: a.Now().UTC().Format(time.RFC3339),
+	}
+	if err := savePending(a.StateDir, p); err != nil {
+		// Slot to is first in the boot order now: it boots at the next
+		// reboot all the same, but its result could not be reported
+		return fail(fmt.Sprintf("slot %s is active, but the job could not be saved for after the reboot: %v", to, err))
+	}
+	if ok, err := j.progress(ctx, id, d(), PhaseRebooting); !ok && err != nil {
+		log.Printf("job %s: %v; rebooting all the same", id, err)
+	}
+	return j.reboot(id)
+}
+
 func (j *jobs) reboot(id string) error {
 	if j.rebootAsked {
 		return nil
 	}
 	j.a.setPhase(PhaseRebooting)
-	log.Printf("job %s: rebooting into the new slot", id)
+	log.Printf("job %s: rebooting into the other slot", id)
 	if err := j.a.System.Reboot(); err != nil {
 		return err // Run retries; the pending job asks again
 	}
@@ -345,9 +434,19 @@ func (j *jobs) reboot(id string) error {
 // dropped), job.json removed.
 func (j *jobs) finish(ctx context.Context, dev Device, p *PendingJob) (bool, error) {
 	a := j.a
-	a.setJob(&JobStatus{ID: p.JobID, Operation: OpInstall, FromVersion: p.FromVersion, ToVersion: p.ToVersion})
+	op := p.Operation
+	if op == "" {
+		op = OpInstall
+	}
+	toVersion := p.ToVersion
+	if op == OpRollback && dev.Slot == p.ToSlot {
+		// The version the slot really runs: RAUC knows none for a slot
+		// with the flashed image
+		toVersion = dev.Version
+	}
+	a.setJob(&JobStatus{ID: p.JobID, Operation: op, FromVersion: p.FromVersion, ToVersion: toVersion})
 	d := func(reason string) map[string]string {
-		return details(OpInstall, p.FromVersion, p.ToVersion, p.FromSlot, p.ToSlot, reason)
+		return details(op, p.FromVersion, toVersion, p.FromSlot, p.ToSlot, reason)
 	}
 	var out outcome
 	switch {
@@ -356,7 +455,7 @@ func (j *jobs) finish(ctx context.Context, dev Device, p *PendingJob) (bool, err
 		return false, j.reboot(p.JobID)
 
 	case dev.Slot == p.ToSlot:
-		if dev.Version != p.ToVersion {
+		if dev.Version != p.ToVersion && op == OpInstall {
 			out = outcome{JobFailed, d(fmt.Sprintf("slot %s runs %s, not %s", dev.Slot, dev.Version, p.ToVersion))}
 			break
 		}
@@ -377,9 +476,12 @@ func (j *jobs) finish(ctx context.Context, dev Device, p *PendingJob) (bool, err
 			out = outcome{JobFailed, d(fmt.Sprintf("no result of the health check of slot %s in this boot after %s", dev.Slot, healthTimeout))}
 			break
 		}
-		if h.State == "passed" {
+		switch {
+		case h.State == "passed" && op == OpRollback:
+			out = outcome{JobSucceeded, d(fmt.Sprintf("rolled back to slot %s (%s), which passed the health check: %s", dev.Slot, dev.Version, h.Reason))}
+		case h.State == "passed":
 			out = outcome{JobSucceeded, d(fmt.Sprintf("slot %s passed the health check: %s", dev.Slot, h.Reason))}
-		} else {
+		default:
 			out = outcome{JobFailed, d(fmt.Sprintf("slot %s: health check %s: %s", dev.Slot, h.State, h.Reason))}
 		}
 
