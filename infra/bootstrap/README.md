@@ -19,10 +19,11 @@ projects apart.
 | IAM role `demo-ota-apply` | **`main` of this repository only.** `ReadOnlyAccess` (with the same data denies), plus write access to demoOTA resources only (see [Apply role scope](#apply-role-scope)). |
 | IAM roles `demo-ota-build`, `demo-ota-build-branch` | **`main`** and **`issue/*` branches** of this repository: start, and tear down, the Yocto builder of their kind ([build.tf](build.tf), see [infra/build](../build/README.md#roles-in-the-bootstrap)). On-demand only (the organization's SCP denies spot), allowed instance types, their own launch template and instance profile, their own `BuildKind` instances, read access to their own outputs prefix. `demo-ota-build` may also write the signed bundles and the build-info files under `builds/<stamp>/<variant>/` (#21, names #41, variants #23, #52, #54); both may publish green's SD card image with Wi-Fi (#45). No cache access. 6 h sessions. |
 | IAM role `demo-ota-release` | **`main` of this repository only**: the Release workflow copies a main build to `release/R<x.y.z>/` in the artifacts bucket ([release.tf](release.tf), see [docs/releasing.md](../../docs/releasing.md)). Lists and reads `builds/` and `release/`, reads the bucket's lifecycle rules (the retention), and uploads under `release/` only new objects (`If-None-Match`), each with an Object Lock in governance mode. No delete, no lock bypass, no EC2, no cache. |
+| IAM role `demo-ota-fleet` | **`main` of this repository only**: the Rollout workflow rolls a signed bundle out to a thing group as an AWS IoT job ([fleet.tf](fleet.tf), see [docs/rollout.md](../../docs/rollout.md)). Reads the build-info files under `builds/`, creates jobs `demo-ota-rollout-*` (tagged) for demoOTA's thing groups, reads and cancels them, reads the job executions of demoOTA's things, and passes `demo-ota-jobs-presign` to AWS IoT only. No S3 writes, no thing or group changes, no job deletion. |
 | IAM policy `demo-ota-boundary` | Permissions boundary that every role created by demoOTA stacks must carry. Such a role never gets more than the apply role. |
 | AWS Budget `demo-ota-monthly` | demoOTA's monthly **cost cap** (`budget_limit_usd`, see [Cost cap](#cost-cap)). Emails at 50 %, 80 % and 100 % of actual costs and at 100 % of the forecast. At 100 % of actual costs its **budget action** freezes demoOTA. Counts the whole account for now (`budget_filter_by_tag = false`), because the `Project` tag can't be activated (see [Cost allocation tag `Project`](#cost-allocation-tag-project)). |
-| IAM policy `demo-ota-budget-freeze` | The deny policy the budget action attaches to `demo-ota-apply`, `demo-ota-build`, `demo-ota-build-branch` and `demo-ota-release` at the cap. |
-| IAM role `demo-ota-budget-action` | Assumed by AWS Budgets (this budget only). May attach and detach exactly `demo-ota-budget-freeze`, on exactly those four roles. |
+| IAM policy `demo-ota-budget-freeze` | The deny policy the budget action attaches to `demo-ota-apply`, `demo-ota-build`, `demo-ota-build-branch`, `demo-ota-release` and `demo-ota-fleet` at the cap. |
+| IAM role `demo-ota-budget-action` | Assumed by AWS Budgets (this budget only). May attach and detach exactly `demo-ota-budget-freeze`, on exactly those five roles. |
 | GitHub OIDC provider | Shared with demoKubernetesCluster: created here or referenced, see below. |
 
 Every resource carries `Project=demoOTA` (plus `ManagedBy`, `Stack`)
@@ -41,7 +42,7 @@ You can check it with
 `gh api repos/CloudConsultancies/demoOTA/actions/oidc/customization/sub`.
 
 - `demo-ota-plan` accepts `repo:CloudConsultancies@255329107/demoOTA@1472192666:*`.
-- `demo-ota-apply`, `demo-ota-build` and `demo-ota-release` accept exactly
+- `demo-ota-apply`, `demo-ota-build`, `demo-ota-release` and `demo-ota-fleet` accept exactly
   `...:ref:refs/heads/main`. A job that uses a GitHub environment gets
   an `...:environment:<name>` subject and is refused as well.
 - `demo-ota-build-branch` accepts `...:ref:refs/heads/issue/*`. Pull
@@ -258,6 +259,7 @@ Actions → Variables*. Show the values with `make bootstrap-outputs`.
 | `AWS_BUILD_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-build` |
 | `AWS_BUILD_BRANCH_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-build-branch` |
 | `AWS_RELEASE_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-release` |
+| `AWS_FLEET_ROLE_ARN` | `arn:aws:iam::<acct>:role/demo-ota-fleet` |
 
 ## Cost cap
 
@@ -315,8 +317,8 @@ sections refer to `budget_limit_usd`. To change it, change the default in
 ### The freeze
 
 The budget action attaches the managed policy `demo-ota-budget-freeze` to
-`demo-ota-apply`, `demo-ota-build`, `demo-ota-build-branch` and
-`demo-ota-release`. The role
+`demo-ota-apply`, `demo-ota-build`, `demo-ota-build-branch`,
+`demo-ota-release` and `demo-ota-fleet`. The role
 `demo-ota-budget-action` does it on behalf of AWS Budgets; it may attach
 and detach only that policy, only on those roles. The policy denies
 everything except:
