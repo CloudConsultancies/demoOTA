@@ -1,0 +1,63 @@
+name: Rollback
+
+# Switches devices back to the image in their other slot (manual
+# rollback, #76, docs/rollback.md): an AWS IoT job "rollback" for a thing
+# group or one device. Run by hand on main. All logic is in make targets
+# (scripts/rollout.sh); role demo-ota-fleet (main only). The workflow
+# waits until every device has a result and writes each device's from and
+# to version and result into the summary.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Devices to roll back: a thing group, or one device (give its thing below)"
+        required: true
+        type: choice
+        default: canary
+        options: [canary, regular, fleet, one device]
+      thing:
+        description: "Only for 'one device': its thing, demo-ota-<serial number>"
+        required: false
+        type: string
+
+permissions: {}
+
+# One fleet operation at a time, shared with the Rollout workflow
+concurrency:
+  group: fleet
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ROLLOUT_STARTED_BY: ${{ github.triggering_actor }}
+  ROLLBACK_JOB_ID: demo-ota-rollback-${{ github.run_id }}-${{ github.run_attempt }}
+  # The make target cancels a job still running after this; the job's
+  # timeout-minutes leave room for that and the summary
+  ROLLOUT_WAIT_MINUTES: 45
+
+jobs:
+  rollback:
+    name: Rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Exactly one of them is set; make fleet-rollback checks it
+      ROLLBACK_GROUP: ${{ inputs.target != 'one device' && inputs.target || '' }}
+      ROLLBACK_THING: ${{ inputs.target == 'one device' && inputs.thing || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_FLEET_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Create the job
+        id: create
+        run: make fleet-rollback
+      - name: Wait for the devices
+        run: make fleet-rollback-wait
+      - name: Job summary
+        if: always() && steps.create.outcome == 'success'
+        run: make fleet-rollback-summary >> "$GITHUB_STEP_SUMMARY"

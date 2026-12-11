@@ -110,6 +110,17 @@ type fakeSystem struct {
 	installs   [][]byte // the bundles installed
 	reboots    int
 	installErr error
+	// rauc status; nil: no slots
+	slots         map[string]Slot
+	markActive    int // rauc status mark-active other
+	markActiveErr error
+}
+
+func (s *fakeSystem) Slots(context.Context) (map[string]Slot, error) { return s.slots, nil }
+
+func (s *fakeSystem) MarkActiveOther(context.Context) error {
+	s.markActive++
+	return s.markActiveErr
 }
 
 func (s *fakeSystem) Install(_ context.Context, bundle string) error {
@@ -336,7 +347,6 @@ func TestFailuresBeforeTheRebootReportFailed(t *testing.T) {
 			s.installErr = errors.New("rauc install: signature verification failed")
 		}, "signature verification failed"},
 		"document":   {func(d *JobDocument, _ *fakeSystem) { d.URL = "${aws:iot:s3-presigned-url:https://x}" }, "job document"},
-		"rollback":   {func(d *JobDocument, _ *fakeSystem) { *d = JobDocument{Operation: OpRollback} }, "not supported"},
 		"unknown op": {func(d *JobDocument, _ *fakeSystem) { d.Operation = "format" }, "unknown operation"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -359,6 +369,171 @@ func TestFailuresBeforeTheRebootReportFailed(t *testing.T) {
 				t.Error("the bundle is left in the state directory")
 			}
 		})
+	}
+}
+
+func rollbackJob() []*fakeJob {
+	return []*fakeJob{{id: "rollback-1", status: "QUEUED", doc: JobDocument{Operation: OpRollback}}}
+}
+
+// After blue was installed into slot B and passed, the device runs blue
+// in slot B; the rollback switches back to green in slot A (#76)
+func TestRollbackSwitchesAndSucceedsAfterHealthCheck(t *testing.T) {
+	fx, iot, _ := provisioned(t)
+	fx.boots(t, "B", blueVersion, "boot-2")
+	fx.healthOf("A", "passed", "an older boot", "boot-1")
+	fx.sys.slots = map[string]Slot{"A": {"good", greenVersion}, "B": {"good", blueVersion}}
+	iot.jobs = rollbackJob()
+	run(t, fx, iot, 1, nil)
+
+	if fx.sys.markActive != 1 || fx.sys.reboots != 1 || len(fx.sys.installs) != 0 {
+		t.Fatalf("mark-active %d, reboots %d, installs %d", fx.sys.markActive, fx.sys.reboots, len(fx.sys.installs))
+	}
+	if got := strings.Join(iot.phases(), ","); got != PhaseSwitching+","+PhaseRebooting {
+		t.Errorf("IN_PROGRESS phases: %s", got)
+	}
+	if len(iot.terminal()) != 0 {
+		t.Fatalf("reported before the reboot: %+v", iot.terminal())
+	}
+	p, _ := loadPending(fx.state)
+	if p == nil || p.Operation != OpRollback || p.FromSlot != "B" || p.ToSlot != "A" || p.ToVersion != greenVersion || p.StaleHealthBootID != "boot-1" {
+		t.Fatalf("job.json: %+v", p)
+	}
+
+	// Slot A boots; its old health result does not count
+	fx.boots(t, "A", greenVersion, "boot-3")
+	run(t, fx, iot, 1, nil)
+	if len(iot.terminal()) != 0 {
+		t.Fatalf("decided on an old health result: %+v", iot.terminal())
+	}
+	fx.healthOf("A", "passed", "the web app answers /status and was not restarted; slot marked good", "boot-3")
+	run(t, fx, iot, 1, nil)
+	end := iot.terminal()
+	if len(end) != 1 || end[0].status != JobSucceeded {
+		t.Fatalf("result: %+v", end)
+	}
+	d := end[0].details
+	if d["operation"] != OpRollback || d["from_version"] != blueVersion || d["to_version"] != greenVersion ||
+		d["from_slot"] != "B" || d["to_slot"] != "A" || !strings.Contains(d["reason"], "rolled back to slot A") {
+		t.Errorf("statusDetails: %v", d)
+	}
+	last := iot.shadows[len(iot.shadows)-1]
+	if last.Colour != "green" || last.Slot != "A" || last.LastJob == nil || last.LastJob.Operation != OpRollback || last.LastJob.Result != JobSucceeded {
+		t.Errorf("shadow: %+v %+v", last, last.LastJob)
+	}
+	if pendingExists(fx) {
+		t.Error("job.json kept after the result was reported")
+	}
+}
+
+// After a fresh flash RAUC knows no bundle version for the other slot:
+// the result names the version that booted
+func TestRollbackToTheFlashedImageReportsTheBootedVersion(t *testing.T) {
+	fx, iot, _ := provisioned(t)
+	fx.sys.slots = map[string]Slot{"A": {"good", ""}, "B": {"good", ""}}
+	iot.jobs = rollbackJob()
+	run(t, fx, iot, 1, nil)
+	fx.boots(t, "B", greenVersion, "boot-2")
+	fx.healthOf("B", "passed", "slot marked good", "boot-2")
+	run(t, fx, iot, 1, nil)
+	end := iot.terminal()
+	if len(end) != 1 || end[0].status != JobSucceeded || end[0].details["to_version"] != greenVersion {
+		t.Fatalf("result: %+v", end)
+	}
+}
+
+func TestRollbackRefusedWhenTheOtherSlotIsNotGood(t *testing.T) {
+	for name, slots := range map[string]map[string]Slot{
+		"bad":     {"A": {"good", ""}, "B": {"bad", "2026.12.08+abc1234.red-boot"}},
+		"missing": {"A": {"good", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx, iot, _ := provisioned(t)
+			fx.sys.slots = slots
+			iot.jobs = rollbackJob()
+			run(t, fx, iot, 1, nil)
+			end := iot.terminal()
+			if len(end) != 1 || end[0].status != JobFailed || end[0].details["operation"] != OpRollback {
+				t.Fatalf("result: %+v", end)
+			}
+			if name == "bad" && !strings.Contains(end[0].details["reason"], "slot B is not good (boot status bad)") {
+				t.Errorf("reason: %s", end[0].details["reason"])
+			}
+			if fx.sys.markActive != 0 || fx.sys.reboots != 0 || pendingExists(fx) {
+				t.Errorf("mark-active %d, reboots %d, job.json %v", fx.sys.markActive, fx.sys.reboots, pendingExists(fx))
+			}
+		})
+	}
+}
+
+func TestRollbackMarkActiveFails(t *testing.T) {
+	fx, iot, _ := provisioned(t)
+	fx.sys.slots = map[string]Slot{"A": {"good", ""}, "B": {"good", blueVersion}}
+	fx.sys.markActiveErr = errors.New("rauc status mark-active other: exit status 1: failed")
+	iot.jobs = rollbackJob()
+	run(t, fx, iot, 1, nil)
+	end := iot.terminal()
+	if len(end) != 1 || end[0].status != JobFailed || !strings.Contains(end[0].details["reason"], "mark-active") {
+		t.Fatalf("result: %+v", end)
+	}
+	if fx.sys.reboots != 0 || pendingExists(fx) {
+		t.Errorf("reboots %d, job.json %v", fx.sys.reboots, pendingExists(fx))
+	}
+}
+
+// The slot rolled back to fails its health check now: the health check
+// falls back, and the slot the rollback started from reports
+func TestRollbackFallsBack(t *testing.T) {
+	fx, iot, _ := provisioned(t)
+	fx.sys.slots = map[string]Slot{"A": {"good", ""}, "B": {"good", blueVersion}}
+	iot.jobs = rollbackJob()
+	run(t, fx, iot, 1, nil)
+	fx.boots(t, "B", blueVersion, "boot-2")
+	fx.healthOf("B", "failed", "the web app does not answer /status; slot marked bad, rebooting into slot A", "boot-2")
+	run(t, fx, iot, 1, nil)
+	fx.boots(t, "A", greenVersion, "boot-3")
+	run(t, fx, iot, 1, nil)
+	end := iot.terminal()
+	if len(end) != 1 || end[0].status != JobFailed || !strings.Contains(end[0].details["reason"], "fell back to slot A") {
+		t.Fatalf("result: %+v", end)
+	}
+}
+
+// job.json of an agent before #76 has no operation: an install
+func TestPendingWithoutOperationIsAnInstall(t *testing.T) {
+	fx, iot, _ := provisioned(t)
+	os.MkdirAll(fx.state, 0o700)
+	os.WriteFile(filepath.Join(fx.state, jobFile), []byte(`{"job_id":"`+testJobID+`","from_version":"`+greenVersion+
+		`","to_version":"`+blueVersion+`","from_slot":"A","to_slot":"B","install_boot_id":"boot-1"}`), 0o600)
+	iot.jobs = []*fakeJob{{id: testJobID, status: JobInProgress, doc: JobDocument{Operation: OpInstall}}}
+	fx.boots(t, "B", blueVersion, "boot-2")
+	fx.healthOf("B", "passed", "ok", "boot-2")
+	run(t, fx, iot, 1, nil)
+	end := iot.terminal()
+	if len(end) != 1 || end[0].status != JobSucceeded || end[0].details["operation"] != OpInstall {
+		t.Fatalf("result: %+v", end)
+	}
+}
+
+func TestParseRaucSlots(t *testing.T) {
+	out := `RAUC_SYSTEM_COMPATIBLE='demo-ota-rpi4'
+RAUC_SYSTEM_BOOTED_BOOTNAME='B'
+RAUC_BOOT_PRIMARY='rootfs.1'
+RAUC_SYSTEM_SLOTS='rootfs.1 rootfs.0'
+RAUC_SLOT_STATE_1='booted'
+RAUC_SLOT_CLASS_1='rootfs'
+RAUC_SLOT_DEVICE_1='/dev/demo-ota/rootfs-b'
+RAUC_SLOT_BOOTNAME_1='B'
+RAUC_SLOT_BOOT_STATUS_1='good'
+RAUC_SLOT_STATUS_BUNDLE_COMPATIBLE_1='demo-ota-rpi4'
+RAUC_SLOT_STATUS_BUNDLE_VERSION_1='` + blueVersion + `'
+RAUC_SLOT_STATE_2='inactive'
+RAUC_SLOT_BOOTNAME_2='A'
+RAUC_SLOT_BOOT_STATUS_2='bad'
+`
+	got := parseRaucSlots([]byte(out))
+	if len(got) != 2 || got["B"] != (Slot{"good", blueVersion}) || got["A"] != (Slot{"bad", ""}) {
+		t.Errorf("slots: %+v", got)
 	}
 }
 

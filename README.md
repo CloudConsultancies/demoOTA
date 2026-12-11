@@ -171,6 +171,8 @@ for a thing group; a small agent on each device receives the job, runs
   what it reports: [docs/fleet-jobs.md](docs/fleet-jobs.md).
 - **Rolling out:** the Rollout workflow, canary group first, then the fleet, and
   stops when an update fails: [docs/rollout.md](docs/rollout.md).
+- **Rolling back:** the Rollback workflow switches a group or one device back to
+  the image in its other slot: [docs/rollback.md](docs/rollback.md).
 
 Considered and rejected: **Eclipse hawkBit**. It is open source and built for fleets,
 with a web UI, rollout groups with error thresholds and a ready-made RAUC client. But
@@ -235,7 +237,7 @@ broken: [yocto/README.md, Image variants](yocto/README.md#image-variants).
 | Scenario | Steps | Expected result |
 |---|---|---|
 | Regular update | roll out blue to a device running green | device installs into the other slot, reboots, the app shows **blue** |
-| Manual rollback | trigger the rollback workflow | device switches back to the previous slot, the app shows **green** |
+| Manual rollback | after blue, run the Rollback workflow for the device or its group ([docs/rollback.md](docs/rollback.md)) | device switches back to the previous slot, the app shows **green** |
 | Automatic rollback | roll out **red-boot**, **red-app-init** or **red-app-run** to a device running green or blue | red-boot: the boot fails until its attempts run out; red-app-init, red-app-run: the health check fails, marks the slot bad and reboots. The device falls back to the image it ran before (`/diag`: the red slot's boot status `bad`, its health check `failed` with the reason) and reports a failed update |
 | Staged fleet rollout | roll out blue: canary group first, then everyone | the fleet moves to blue group by group; status is visible per device |
 | Fleet rollout aborted | roll out **red-boot**, canary first | the canary rolls back automatically, the failure threshold is passed, the rollout stops; the rest of the fleet stays untouched; an incident issue is opened |

@@ -18,13 +18,19 @@ import (
 	"time"
 )
 
-// System is what a job does to the device: install a bundle with RAUC
-// and reboot. A fake in the tests.
+// System is what a job does to the device: install a bundle with RAUC,
+// switch slots, reboot. A fake in the tests.
 type System interface {
 	// Install runs rauc install: RAUC checks the bundle's signature
 	// against its keyring, writes the slot not booted and makes it the
 	// one U-Boot boots next.
 	Install(ctx context.Context, bundle string) error
+	// Slots is rauc status: each slot's boot status and the version of
+	// the bundle installed into it, by bootname (A, B).
+	Slots(ctx context.Context) (map[string]Slot, error)
+	// MarkActiveOther runs rauc status mark-active other: the slot not
+	// booted becomes the one U-Boot boots next (rollback, #76).
+	MarkActiveOther(ctx context.Context) error
 	// Reboot asks systemd to reboot; the agent is stopped on the way.
 	Reboot() error
 }
@@ -52,6 +58,56 @@ func raucError(out []byte) string {
 		}
 	}
 	return lastLine(out)
+}
+
+// Slot is one RAUC slot as rauc status shows it
+type Slot struct {
+	// BootStatus is the bootloader's view: good (U-Boot: in BOOT_ORDER
+	// with tries left) or bad
+	BootStatus string
+	// Version of the bundle RAUC installed into the slot; empty for a
+	// slot that holds the flashed image
+	Version string
+}
+
+func (raucSystem) Slots(ctx context.Context) (map[string]Slot, error) {
+	out, err := exec.CommandContext(ctx, "rauc", "status", "--detailed", "--output-format=shell").Output()
+	if err != nil {
+		return nil, fmt.Errorf("rauc status: %v", err)
+	}
+	return parseRaucSlots(out), nil
+}
+
+// parseRaucSlots reads rauc status --detailed --output-format=shell:
+// NAME='value' lines, the slots numbered 1, 2, ... in no fixed order
+// (RAUC_SLOT_BOOTNAME_<n>, RAUC_SLOT_BOOT_STATUS_<n>,
+// RAUC_SLOT_STATUS_BUNDLE_VERSION_<n>). Slots without a bootname (none in
+// demoOTA) are left out.
+func parseRaucSlots(out []byte) map[string]Slot {
+	vars := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok {
+			vars[k] = strings.Trim(v, "'")
+		}
+	}
+	slots := map[string]Slot{}
+	for k, name := range vars {
+		n, ok := strings.CutPrefix(k, "RAUC_SLOT_BOOTNAME_")
+		if !ok || name == "" {
+			continue
+		}
+		slots[name] = Slot{BootStatus: vars["RAUC_SLOT_BOOT_STATUS_"+n], Version: vars["RAUC_SLOT_STATUS_BUNDLE_VERSION_"+n]}
+	}
+	return slots
+}
+
+func (raucSystem) MarkActiveOther(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "rauc", "status", "mark-active", "other").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("rauc status mark-active other: %v: %s", err, lastLine(out))
+	}
+	return nil
 }
 
 func (raucSystem) Reboot() error {
@@ -152,6 +208,8 @@ func s3ErrorCode(body []byte) string {
 const (
 	downloadTimeout = 30 * time.Minute
 	installTimeout  = 30 * time.Minute
+	// rauc status and rauc status mark-active
+	raucTimeout = time.Minute
 	// After the reboot into the new slot: how long the agent waits for
 	// demo-ota-health's result before it reports FAILED. The check itself
 	// takes DEMO_OTA_HEALTH_WAIT_SECONDS (minutes at most).
