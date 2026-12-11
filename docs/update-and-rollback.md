@@ -39,8 +39,8 @@ In short:
 | **Linux / systemd** | whether the web app is restarted (`Restart=on-failure`) | mounts `/` read-only, `/boot` and `/data`; starts the web app, the agent and the health check; restarts the web app when it fails | nothing kept across a boot: the web app's restart count (`NRestarts`) and `/run` start empty on every boot |
 | **RAUC** | only whether a bundle is accepted: its signature chains to the demoOTA CA, and its compatible string matches | `rauc install`: writes the slot not booted and makes it first in `BOOT_ORDER` with 3 tries; on request marks a slot good (tries back to 3) or bad (tries 0, out of `BOOT_ORDER`), or makes the other slot active; shows each slot's status | the boot counters in `uboot.env` (through `fw_setenv`); `/data/central.raucs`: what it installed into each slot (version, time, transaction) |
 | **`demo-ota-health`** | whether the booted slot is good | once per boot: checks the web app after 60 s; on a new slot also waits up to 300 s for the agent's connect to AWS IoT Core; then marks the slot good, or marks it bad and reboots, or only reboots | `/data/demo-ota-health/A` and `B`: the last result per slot (state, reason, boot ID, the install it passed with) |
-| **Device agent** `demo-ota-agent` | whether a job succeeded: from the booted slot and the health check's result | registers the device (once); connects to AWS IoT Core; gets jobs; downloads the bundle, runs `rauc install`, reboots; reports the result and updates the shadow | `/data/fleet/`: its key, certificate and thing name; `/data/demo-ota-agent/job.json`: the job across the reboot; `/run/demo-ota-agent/connected`: connected during this boot (read by the health check) |
-| **AWS IoT Core Jobs** (fleet backend) | which devices get which job: a thing group or one thing; for a rollout also the abort threshold ([rollout.md](rollout.md)) | hands the job document to each device, with a pre-signed URL for the bundle; collects each device's result | the job and one job execution per device (status, `statusDetails`); the device shadow: version, colour, slot, last job |
+| **Device agent** `demo-ota-agent` | whether a job succeeded: from the booted slot and the health check's result | registers the device (once); connects to AWS IoT Core; gets jobs; downloads the bundle, runs `rauc install`, reboots; for a rollback, checks that the other slot is good and makes it active (`rauc status mark-active other`), reboots; reports the result and updates the shadow | `/data/fleet/`: its key, certificate and thing name; `/data/demo-ota-agent/job.json`: the job across the reboot; `/run/demo-ota-agent/connected`: connected during this boot (read by the health check) |
+| **AWS IoT Core Jobs** (fleet backend) | which devices get which job: a thing group or one thing; for a rollout or a rollback also the abort threshold ([rollout.md](rollout.md), [rollback.md](rollback.md)) | hands the job document to each device, with a pre-signed URL for the bundle; collects each device's result | the job and one job execution per device (status, `statusDetails`); the device shadow: version, colour, slot, last job |
 
 There are two settings called boot order: the Pi bootloader's, which picks
 the **disk**, and `BOOT_ORDER` in `uboot.env`, which picks the **slot**. On
@@ -170,17 +170,16 @@ report, needs AWS. If slot A is not good either, the health check does not mark
 slot B bad. It only reboots, and boot counting decides
 ([Health check](boot-media.md#health-check)).
 
-## Manual rollback (planned, #76)
+## Manual rollback
 
-![Manual rollback from the rollback workflow, planned](manual-rollback.drawio.svg)
+![Manual rollback from the Rollback workflow](manual-rollback.drawio.svg)
 
 *Source: [manual-rollback.drawio.svg](manual-rollback.drawio.svg) is an
 editable draw.io diagram (VS Code extension `hediet.vscode-drawio`, or
 app.diagrams.net).*
 
-**Not built yet.** Until #76 is built, the agent reports a `rollback` job
-FAILED with "not supported by this agent yet". This is the plan from #76; when
-#76 is built, it updates this section.
+How to run it: [rollback.md](rollback.md). What the agent does, in detail:
+[fleet-jobs.md](fleet-jobs.md#what-the-agent-does-with-a-rollback-job).
 
 1. The workflow `rollback.yml` (`main` only, role `demo-ota-fleet`) runs
    `make fleet-rollback GROUP=…` or `THING=…`. That creates a job in AWS IoT
@@ -199,4 +198,7 @@ FAILED with "not supported by this agent yet". This is the plan from #76; when
 9. The workflow, which waited for the result, shows the from and to version
    and the result of each device in its summary.
 
-Steps 3–7 run on the device; steps 1, 2, 8 and 9 need AWS.
+Steps 3–7 run on the device; steps 1, 2, 8 and 9 need AWS. If the slot
+fails its health check in step 7 after all, it falls back as in
+[Automatic rollback](#automatic-rollback), and the agent reports FAILED from
+the slot it started in.

@@ -5,8 +5,8 @@ A rollout or a rollback is an **AWS IoT job** for a thing group (README,
 the device agent `demo-ota-agent` receives the job, installs the bundle
 with RAUC, reboots, and reports the result to AWS IoT once the health
 check has decided (#74). This page is the contract between the workflows
-that create jobs (rollout, [rollout.md](rollout.md); rollback #76) and
-the agent.
+that create jobs (rollout, [rollout.md](rollout.md); rollback,
+[rollback.md](rollback.md)) and the agent.
 
 The agent's provisioning and identity: [provisioning.md](provisioning.md).
 The health check and boot counting: [boot-media.md, Health check](boot-media.md#health-check).
@@ -44,9 +44,10 @@ without `presignedUrlConfig`, so the placeholder was not replaced.
 { "operation": "rollback" }
 ```
 
-Switches a device back to the image it ran before. The rollback workflow
-(#76) defines what exactly it does and adds it to the agent. Until then
-the agent reports such a job FAILED with "not supported by this agent yet".
+Switches a device back to the image in its other slot (#76): the slot it
+does not run from, which holds the image it ran before the last update.
+No other field. What the agent does with it:
+[What the agent does with a rollback job](#what-the-agent-does-with-a-rollback-job).
 
 ## What the agent does with an install job
 
@@ -105,16 +106,48 @@ reboot again when it starts. If it stops earlier, before `job.json` is
 written, the job is still IN_PROGRESS in AWS IoT, and the agent starts it
 again from the download.
 
-### `statusDetails`
+## What the agent does with a rollback job
+
+1. **Checks the other slot** with `rauc status`: its boot status must be
+   `good` (U-Boot: in `BOOT_ORDER` with tries left), the same test the
+   health check uses before it falls back. A slot marked bad, for
+   example after a red image fell back, or one RAUC doesn't list:
+   **FAILED** with the reason ("slot B is not good (boot status bad):
+   nothing to roll back to; ..."). Nothing changes, no reboot.
+2. **IN_PROGRESS**, `phase` `switching slots`. `rauc status mark-active
+   other`: the other slot becomes first in `BOOT_ORDER`, with 3 tries.
+3. It saves the job in `job.json` with `operation` `rollback`, `phase`
+   `rebooting`, and reboots.
+4. **After the reboot** the agent decides as for an install (the table
+   above), with the slot it switched to as the new one: the health check
+   passed there in this boot: **SUCCEEDED** ("rolled back to slot A
+   (…green), which passed the health check: ..."). It fell back to the
+   slot it started from: **FAILED** with the reason.
+
+The rolled-back slot is not a new slot for the health check (its install
+passed the check before), so the check does not wait for the cloud.
+After a fresh flash both slots hold the flashed image: a rollback is
+then accepted and boots the same image from the other slot.
+
+`to_version` is the bundle version RAUC recorded for the other slot.
+A slot with the flashed image has none; the result after the reboot then
+names the version that booted. Both slots need an agent that knows
+rollback jobs (from #76 on): the agent in the slot it switches to
+reports the result.
+
+A rollback has no "already done" case: every rollback job switches
+slots, so a second one switches back again.
+
+## `statusDetails`
 
 Every update carries these, all strings (AWS IoT allows no other type):
 
 | Key | Example |
 |---|---|
-| `operation` | `install` |
+| `operation` | `install` or `rollback` |
 | `from_version`, `to_version` | `2026.12.08+abc1234.green`, `2026.12.08+abc1234.blue` |
 | `from_slot`, `to_slot` | `A`, `B` |
-| `phase` | IN_PROGRESS only: `downloading`, `installing`, `rebooting` |
+| `phase` | IN_PROGRESS only: `downloading`, `installing`, `rebooting`; rollback: `switching slots`, `rebooting` |
 | `reason` | SUCCEEDED and FAILED: why, in a sentence (500 characters at most) |
 
 ## The device shadow
@@ -155,8 +188,9 @@ is logged and not retried until the next one.
 | `/etc/demo-ota/image` | the running image's `VERSION` and `COLOUR` |
 
 The service may write only `/data/fleet`, `/data/demo-ota-agent`, its
-status file and the connected marker (`/run/demo-ota-agent/`). `rauc install` and `systemctl reboot` go over D-Bus: the RAUC
-service writes the slot.
+status file and the connected marker (`/run/demo-ota-agent/`). `rauc install`,
+`rauc status` (`mark-active` too) and `systemctl reboot` go over D-Bus: the
+RAUC service writes the slot and the boot order.
 
 `http://<address>/diag` shows the current or last job under `agent.job`:
 
@@ -172,19 +206,23 @@ service writes the slot.
 }
 ```
 
-`phase` is `downloading`, `installing`, `rebooting`, `waiting for the
-health check` or `done`. `result` and `reason` are set once it is done.
+`phase` is `downloading`, `installing` (rollback: `switching slots`),
+`rebooting`, `waiting for the health check` or `done`. `result` and `reason` are set once it is done.
 
 ## Tests
 
 `make agent-test` runs the state machine against fakes: AWS IoT Jobs and
-the shadow, S3 as an HTTPS test server, and `rauc install` and the reboot.
+the shadow, S3 as an HTTPS test server, and `rauc install`, `rauc status`
+and the reboot.
 A reboot is played by changing the slot, boot ID, image version and
 health files and starting the agent again. The tests cover a successful
 update, the same version, a failed health check and a slot that never
 boots, failures before the reboot (checksum, download, install, document),
 a cancelled job, a restart before the reboot, a result that gets no
-answer, and the health check timeout.
+answer, and the health check timeout. For rollbacks: a rollback that
+succeeds, one to the flashed image (version known only after the
+reboot), one refused because the other slot is not good, a failed
+`mark-active`, one that falls back, and the parsing of `rauc status`.
 
 ## Cost
 

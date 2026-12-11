@@ -121,7 +121,9 @@ Only `main` of this repository can assume it. It may:
   them through the pre-signed URL);
 - create jobs `demo-ota-rollout-*` for demoOTA's thing groups, with tags,
   and read and cancel them;
-- read the executions of the rollout jobs on demoOTA's things;
+- the same for rollback jobs `demo-ota-rollback-*`, also for single things
+  ([rollback.md](rollback.md));
+- read the executions of these jobs on demoOTA's things;
 - pass `demo-ota-jobs-presign` to AWS IoT.
 
 It can't change things, groups or S3, and can't delete jobs. The budget

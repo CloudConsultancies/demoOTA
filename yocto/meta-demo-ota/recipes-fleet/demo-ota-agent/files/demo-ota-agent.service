@@ -6,7 +6,8 @@
 # certificate in this boot, which the health check of a new slot waits
 # for (#73). Connected, it carries out IoT jobs: download the bundle into
 # /data/demo-ota-agent, rauc install, reboot, report the result after the
-# health check (docs/fleet-jobs.md). It retries by itself, so it starts
+# health check; or, for a rollback, rauc status mark-active other and
+# reboot (docs/fleet-jobs.md). It retries by itself, so it starts
 # as soon as networking is set up and doesn't wait for a connection: no
 # network is one more retry. Not network-online.target:
 # systemd-networkd-wait-online waits for every link, and with Ethernet
@@ -30,8 +31,9 @@ RuntimeDirectory=demo-ota-agent
 RuntimeDirectoryMode=0755
 
 # Root: it reads the claim key (0600) and writes the device key in
-# /data/fleet, and runs rauc install and systemctl reboot (both over
-# D-Bus: the RAUC service writes the slot). It writes only there, in
+# /data/fleet, and runs rauc install, rauc status (mark-active) and
+# systemctl reboot (all over D-Bus: the RAUC service writes the slot and
+# the boot order). It writes only there, in
 # /data/demo-ota-agent (tmpfiles.d/demo-ota-agent.conf creates it) and its
 # RuntimeDirectory (status file, connected marker). The "-": a card without the fleet files (not written by CI)
 # still starts it, and it reports what is missing.
