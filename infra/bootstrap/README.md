@@ -61,8 +61,18 @@ creates) may:
   buckets, and ARNs of the form `...:<acct>:demo-ota-*`, `.../demo-ota-*`
   or `...:demo-ota-*` (IAM roles, log groups, topics, ...);
 - do anything on resources **tagged `Project=demoOTA`** (EC2 instances,
-  KMS keys, and other resources that have IDs, not names);
+  KMS keys, and other resources that have IDs, not names), except IAM;
 - **create** resources only with the tag `Project=demoOTA` in the request;
+- manage IAM (roles, policies, instance profiles, and with them
+  permission management: attaching and writing policies, policy
+  versions, trust policies) **by name only**, on `role/demo-ota-*`,
+  `policy/demo-ota-*` and `instance-profile/demo-ota-*`, never through
+  the tag. A tag is a weaker guard than a name for permission
+  management, and Access Analyzer reports such actions on `*` as
+  `IAM_PERMISSIONS_MANAGEMENT_WITH_STAR_IN_RESOURCE` because it ignores
+  tag conditions (#101). Every IAM resource of the stacks is named
+  `demo-ota-*`; a stack that needs one with another name gets it
+  granted here;
 - create a security group in a VPC (`ec2:CreateSecurityGroup` on
   `vpc/*`: the default VPC has no `Project` tag; the group itself needs
   it).
