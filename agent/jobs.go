@@ -195,6 +195,9 @@ type jobs struct {
 	thing string
 	// set when the agent asked for the reboot in this process: asked once
 	rebootAsked bool
+	// the last shadow update (sent, answered or not): the next heartbeat
+	// is shadowEvery after it
+	shadowAt time.Time
 }
 
 // check runs once per wake-up or tick. ask: ask AWS IoT for the next job.
@@ -569,9 +572,11 @@ type Reported struct {
 }
 
 // shadow updates the classic shadow's reported state: at every connect
-// (no last_job: the shadow keeps the one it has) and at a job's start
-// and end. A failure is only logged: the job's result is in IoT Jobs.
+// and every shadowEvery while connected (no last_job: the shadow keeps
+// the one it has), and at a job's start and end. A failure is only
+// logged: the job's result is in IoT Jobs.
 func (j *jobs) shadow(ctx context.Context, dev Device, last *LastJob) {
+	j.shadowAt = j.a.Now()
 	payload, err := json.Marshal(map[string]any{"state": map[string]any{"reported": Reported{
 		Version: dev.Version, Colour: dev.Colour, Slot: dev.Slot, LastJob: last,
 	}}})
