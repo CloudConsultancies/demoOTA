@@ -153,8 +153,11 @@ Every update carries these, all strings (AWS IoT allows no other type):
 ## The device shadow
 
 The agent keeps the thing's classic shadow up to date, `state.reported`.
-It writes it when it connects (version, colour and slot; `last_job` stays
-as it is), when a job starts (`result` `IN_PROGRESS`), and when a job ends:
+It writes it when it connects and every 10 minutes while connected
+(version, colour and slot; `last_job` stays as it is), when a job starts
+(`result` `IN_PROGRESS`), and when a job ends. The 10-minute heartbeat
+lets the fleet status tell a device that is online from one that stopped
+reporting ([fleet-status.md](fleet-status.md#stale-devices)):
 
 ```json
 {
@@ -227,6 +230,7 @@ reboot), one refused because the other slot is not good, a failed
 ## Cost
 
 Only MQTT messages and shadow updates: about ten messages per device and
-job, well under $0.01 per demo. The download is S3 data transfer out to
+job, well under $0.01 per demo. The shadow heartbeat adds about 4,300
+updates per device and month, also well under $0.01. The download is S3 data transfer out to
 the internet: the first 100 GB a month are free across the account, and a
 bundle is a few hundred MB.

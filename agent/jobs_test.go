@@ -213,6 +213,23 @@ func TestStartReportsShadowAndSubscribes(t *testing.T) {
 	}
 }
 
+// Connected without a job: the reported state again every shadowEvery,
+// last_job left as it is (#77)
+func TestShadowHeartbeat(t *testing.T) {
+	fx, iot, _ := provisioned(t)
+	// The connect, then 25 minutes of 30 s ticks: two heartbeats
+	sleeps := int(25*time.Minute/statusEvery) + 1
+	run(t, fx, iot, sleeps, nil)
+	if len(iot.shadows) != 3 {
+		t.Fatalf("shadow updates in 25 minutes: %d, want 3", len(iot.shadows))
+	}
+	for i, r := range iot.shadows {
+		if r.Version != greenVersion || r.Colour != "green" || r.Slot != "A" || r.LastJob != nil {
+			t.Errorf("shadow update %d: %+v", i, r)
+		}
+	}
+}
+
 func TestInstallRebootsAndSucceedsAfterHealthCheck(t *testing.T) {
 	fx, iot, srv := provisioned(t)
 	iot.jobs = []*fakeJob{{id: testJobID, status: "QUEUED", doc: srv.install(blueVersion)}}

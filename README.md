@@ -147,7 +147,9 @@ The design supports 1..N Raspberry Pi 4 targets, starting with the one on the de
 - **Groups and staged rollouts:** a canary group (a thing group) gets an update first,
   then the rest of the fleet.
 - **Per-device status:** current version, active slot, last update result, kept in
-  each device's shadow.
+  each device's shadow; the Fleet status workflow (`make fleet-status`) shows the
+  whole fleet as one table and marks devices that stopped reporting as stale
+  ([docs/fleet-status.md](docs/fleet-status.md)).
 - **Rollout safety:** if updates fail beyond a threshold, the rollout is aborted
   before it reaches the rest of the fleet.
 - *Optional:* virtual devices (the same stack built for QEMU arm64, run on ephemeral
@@ -173,6 +175,8 @@ for a thing group; a small agent on each device receives the job, runs
   stops when an update fails: [docs/rollout.md](docs/rollout.md).
 - **Rolling back:** the Rollback workflow switches a group or one device back to
   the image in its other slot: [docs/rollback.md](docs/rollback.md).
+- **Fleet status:** every device's groups, version, slot, last job and result and
+  when it last reported, in a workflow summary: [docs/fleet-status.md](docs/fleet-status.md).
 
 Considered and rejected: **Eclipse hawkBit**. It is open source and built for fleets,
 with a web UI, rollout groups with error thresholds and a ready-made RAUC client. But
