@@ -10,6 +10,8 @@ name: Rollout
 #            "canary, then fleet": a job for demo-ota-fleet. The canaries
 #            already run the version and succeed at once.
 # Each stage writes its job and every device's result into the summary.
+# A last job adds the whole fleet's status (make fleet-status, read-only
+# role demo-ota-plan), also when a stage failed.
 on:
   workflow_dispatch:
     inputs:
@@ -103,3 +105,23 @@ jobs:
       - name: Job summary
         if: always() && steps.create.outcome == 'success'
         run: make fleet-rollout-summary >> "$GITHUB_STEP_SUMMARY"
+
+  # The whole fleet after the rollout, also when it failed: read-only, role
+  # demo-ota-plan (demo-ota-fleet reads no shadows)
+  status:
+    name: Fleet status
+    needs: [canary, fleet]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Fleet status
+        run: make fleet-status >> "$GITHUB_STEP_SUMMARY"

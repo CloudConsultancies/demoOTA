@@ -94,6 +94,10 @@ From, to and the reason are the agent's `statusDetails`. A device that
 never started has only a status (QUEUED, CANCELED). The device shadow
 keeps the same result as `last_job` ([fleet-jobs.md](fleet-jobs.md#the-device-shadow)).
 
+A last job adds the whole fleet's status, also when a stage failed: each
+device's version, slot, last job and when it last reported
+([fleet-status.md](fleet-status.md)).
+
 ## Make targets
 
 The workflow only calls these. A human can run them too, with AWS
