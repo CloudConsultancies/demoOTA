@@ -1,26 +1,39 @@
 #!/usr/bin/env bash
-# Fleet rollouts (#75, docs/rollout.md): a signed bundle of a main build
-# as an AWS IoT job for one thing group. One step per command, each called
-# by a make target in the Rollout workflow.
+# Fleet rollouts (#75, docs/rollout.md) and rollbacks (#76): a signed
+# bundle of a main build, or a switch back to the other slot, as an AWS
+# IoT job. One step per command, each called by a make target in the
+# Rollout or the Rollback workflow.
 #
 #   create    create the install job for ROLLOUT_GROUP (canary or fleet):
 #             job document from the variant's build-info file, pre-signed
 #             URL, abort on any failure, in-progress timeout
-#   wait      wait until the job is done; after ROLLOUT_WAIT_MINUTES cancel
-#             it. Exit 0 only if it completed and every device succeeded
+#   rollback  create the rollback job for ROLLBACK_GROUP (canary, regular
+#             or fleet) or ROLLBACK_THING (one device): abort on any
+#             failure, in-progress timeout
+#   wait      wait until job ROLLOUT_JOB_ID (a rollout or a rollback) is
+#             done; after ROLLOUT_WAIT_MINUTES cancel it. Exit 0 only if it
+#             completed and every device succeeded
 #   summary   the job and one line per device (status, from and to version,
 #             reason) as Markdown, for the workflow summary
 #
 # Environment:
 #   ROLLOUT_JOB_ID        job ID, demo-ota-rollout-<letters, digits, -, _>
-#                         (create: default demo-ota-rollout-<UTC time>-<group>)
+#                         (create: default demo-ota-rollout-<UTC time>-<group>);
+#                         wait and summary take demo-ota-rollback-... too
+#   ROLLBACK_JOB_ID       job ID, demo-ota-rollback-<letters, digits, -, _>
+#                         (rollback: default demo-ota-rollback-<UTC time>)
 #   ROLLOUT_GROUP         canary or fleet: thing group demo-ota-<group> (create)
+#   ROLLBACK_GROUP        canary, regular or fleet: thing group
+#                         demo-ota-<group> (rollback)
+#   ROLLBACK_THING        a device's thing, demo-ota-<serial number> (rollback;
+#                         exactly one of ROLLBACK_GROUP and ROLLBACK_THING)
 #   BUILD_STAMP           a main build, e.g. 2026-12-10_1435Z_d06035e (create)
 #   ROLLOUT_VARIANT       green, blue, red-app-init, red-app-run, red-boot
 #                         (create; make sets it from VARIANT=...)
-#   GITHUB_REF            in GitHub Actions, create requires refs/heads/main
+#   GITHUB_REF            in GitHub Actions, create and rollback require
+#                         refs/heads/main
 #   ROLLOUT_STARTED_BY    who started it, into the job description
-#                         (create; default GITHUB_ACTOR, else $USER)
+#                         (create, rollback; default GITHUB_ACTOR, else $USER)
 #   ROLLOUT_WAIT_MINUTES  wait at most this long, then cancel (wait; default 45)
 #   ROLLOUT_POLL_SECONDS  between two looks at the job (wait; default 20)
 #   AWS_REGION            default eu-north-1
@@ -30,14 +43,16 @@ set -euo pipefail
 
 PREFIX=demo-ota
 JOB_PREFIX=$PREFIX-rollout-
+ROLLBACK_PREFIX=$PREFIX-rollback-
 VARIANTS=(green blue red-app-init red-app-run red-boot)
 GROUPS_ALLOWED=(canary fleet)
+ROLLBACK_GROUPS=(canary regular fleet)
 # Abort on any failed, rejected or timed-out execution. AWS documents the
 # threshold both as "met" and as "exceeded": 0 could cancel a job after
 # its first success, so the smallest value above 0 (two decimals).
 ABORT_THRESHOLD=0.01
 # The agent gives the health check 20 minutes after the reboot, plus the
-# download and install (docs/fleet-jobs.md)
+# download and install (docs/fleet-jobs.md); a rollback has no download
 IN_PROGRESS_TIMEOUT_MINUTES=30
 # IoT Jobs re-signs the URL each time it hands the job to a device
 PRESIGN_EXPIRES_SEC=3600
@@ -56,19 +71,42 @@ one_of() { # one_of <value> <allowed...>
   return 1
 }
 
+# job_id <variable> <prefix>...: the job ID in the variable, one of the
+# prefixes, then letters, digits, - or _
 job_id() {
-  local id=${ROLLOUT_JOB_ID:-}
-  [[ $id =~ ^${JOB_PREFIX}[A-Za-z0-9_-]+$ && ${#id} -le 64 ]] \
-    || die "ROLLOUT_JOB_ID must be ${JOB_PREFIX}<letters, digits, - or _>, at most 64 characters, not '$id'"
-  echo "$id"
+  local var=$1; shift
+  local id=${!var:-} p
+  if (( ${#id} <= 64 )); then
+    for p in "$@"; do
+      [[ $id =~ ^${p}[A-Za-z0-9_-]+$ ]] && { echo "$id"; return 0; }
+    done
+  fi
+  local want=""
+  for p in "$@"; do want+="${want:+ or }$p<letters, digits, - or _>"; done
+  die "$var must be $want (at most 64 characters), not '$id'"
+}
+
+on_main() {
+  if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+    [[ ${GITHUB_REF:-} == refs/heads/main ]] || die "$1 run from main only, not ${GITHUB_REF:-?}"
+  fi
+}
+
+started_by() {
+  local run=""
+  [[ -n ${GITHUB_RUN_ID:-} ]] && run=" in ${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  echo "started by ${ROLLOUT_STARTED_BY:-${GITHUB_ACTOR:-${USER:-unknown}}}$run"
+}
+
+# Cancel the job on its first failed, rejected or timed-out execution
+abort_config() {
+  echo "{\"criteriaList\":[{\"failureType\":\"ALL\",\"action\":\"CANCEL\",\"thresholdPercentage\":$ABORT_THRESHOLD,\"minNumberOfExecutedThings\":1}]}"
 }
 
 # --- create -----------------------------------------------------------------
 cmd_create() {
   need aws jq
-  if [[ -n ${GITHUB_ACTIONS:-} ]]; then
-    [[ ${GITHUB_REF:-} == refs/heads/main ]] || die "rollouts run from main only, not ${GITHUB_REF:-?}"
-  fi
+  on_main rollouts
   local group=${ROLLOUT_GROUP:-} stamp=${BUILD_STAMP:-} variant=${ROLLOUT_VARIANT:-}
   one_of "$group" "${GROUPS_ALLOWED[@]}" || die "ROLLOUT_GROUP must be one of: ${GROUPS_ALLOWED[*]} (not '$group')"
   one_of "$variant" "${VARIANTS[@]}" || die "the variant (VARIANT=) must be one of: ${VARIANTS[*]} (not '$variant')"
@@ -76,7 +114,7 @@ cmd_create() {
   [[ $stamp =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}Z_[0-9a-f]{7}$ ]] \
     || die "BUILD_STAMP must be the stamp of a main build, e.g. 2026-12-10_1435Z_d06035e (not '$stamp')"
   [[ -n ${ROLLOUT_JOB_ID:-} ]] || ROLLOUT_JOB_ID="${JOB_PREFIX}$(date -u +%Y%m%dT%H%M%SZ)-$group"
-  local id; id=$(job_id)
+  local id; id=$(job_id ROLLOUT_JOB_ID "$JOB_PREFIX")
 
   local acct bucket presign_role thing_group dir info_key
   acct=$(account_id)
@@ -105,9 +143,7 @@ cmd_create() {
     --arg url "\${aws:iot:s3-presigned-url:https://s3.$REGION.amazonaws.com/$bucket/$dir/$file}" \
     '{operation: "install", version: $v, url: $url, sha256: $sha}' > "$tmp/document.json"
 
-  local started_by=${ROLLOUT_STARTED_BY:-${GITHUB_ACTOR:-${USER:-unknown}}} run=""
-  [[ -n ${GITHUB_RUN_ID:-} ]] && run=" in ${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-  local description="Rollout of $version to $thing_group, started by $started_by$run"
+  local description="Rollout of $version to $thing_group, $(started_by)"
 
   iot create-job \
     --job-id "$id" \
@@ -116,12 +152,49 @@ cmd_create() {
     --document "file://$tmp/document.json" \
     --description "${description:0:2028}" \
     --presigned-url-config "roleArn=$presign_role,expiresInSec=$PRESIGN_EXPIRES_SEC" \
-    --abort-config "{\"criteriaList\":[{\"failureType\":\"ALL\",\"action\":\"CANCEL\",\"thresholdPercentage\":$ABORT_THRESHOLD,\"minNumberOfExecutedThings\":1}]}" \
+    --abort-config "$(abort_config)" \
     --timeout-config "inProgressTimeoutInMinutes=$IN_PROGRESS_TIMEOUT_MINUTES" \
     --tags "Key=Project,Value=demoOTA" "Key=BuildStamp,Value=$stamp" "Key=Variant,Value=$variant" \
     >/dev/null
   echo "Created job $id: $version to $thing_group"
   echo "  bundle s3://$bucket/$dir/$file (sha256 $sha)"
+  echo "  $description"
+}
+
+# --- rollback ---------------------------------------------------------------
+# Each device switches to its other slot if RAUC sees it as good, and
+# reports after the health check (docs/fleet-jobs.md)
+cmd_rollback() {
+  need aws
+  on_main rollbacks
+  local group=${ROLLBACK_GROUP:-} thing=${ROLLBACK_THING:-} target name
+  if [[ -n $group && -z $thing ]]; then
+    one_of "$group" "${ROLLBACK_GROUPS[@]}" || die "ROLLBACK_GROUP must be one of: ${ROLLBACK_GROUPS[*]} (not '$group')"
+    target=thinggroup name=$PREFIX-$group
+  elif [[ -n $thing && -z $group ]]; then
+    [[ $thing =~ ^$PREFIX-[0-9a-f]{16}$ ]] \
+      || die "ROLLBACK_THING must be a device's thing, $PREFIX-<16 hex digits of its serial number> (not '$thing')"
+    target=thing name=$thing
+  else
+    die "give exactly one of GROUP= (${ROLLBACK_GROUPS[*]}) and THING= ($PREFIX-<serial number>)"
+  fi
+  [[ -n ${ROLLBACK_JOB_ID:-} ]] || ROLLBACK_JOB_ID="${ROLLBACK_PREFIX}$(date -u +%Y%m%dT%H%M%SZ)"
+  local id; id=$(job_id ROLLBACK_JOB_ID "$ROLLBACK_PREFIX")
+
+  local acct description
+  acct=$(account_id)
+  description="Rollback of $name to the other slot, $(started_by)"
+  iot create-job \
+    --job-id "$id" \
+    --targets "arn:aws:iot:$REGION:$acct:$target/$name" \
+    --target-selection SNAPSHOT \
+    --document '{"operation":"rollback"}' \
+    --description "${description:0:2028}" \
+    --abort-config "$(abort_config)" \
+    --timeout-config "inProgressTimeoutInMinutes=$IN_PROGRESS_TIMEOUT_MINUTES" \
+    --tags "Key=Project,Value=demoOTA" "Key=Operation,Value=rollback" \
+    >/dev/null
+  echo "Created job $id: rollback of $name"
   echo "  $description"
 }
 
@@ -138,7 +211,7 @@ job_state() {
 cmd_wait() {
   need aws jq
   local id minutes=${ROLLOUT_WAIT_MINUTES:-45} deadline line last=""
-  id=$(job_id)
+  id=$(job_id ROLLOUT_JOB_ID "$JOB_PREFIX" "$ROLLBACK_PREFIX")
   [[ $minutes =~ ^[1-9][0-9]*$ ]] || die "ROLLOUT_WAIT_MINUTES must be a number of minutes, not '$minutes'"
   deadline=$(( $(date +%s) + minutes * 60 ))
   local status queued progress ok failed rejected timedout canceled removed
@@ -153,7 +226,7 @@ cmd_wait() {
     if (( $(date +%s) >= deadline )); then
       echo "Not done after $minutes minutes: cancelling $id (devices that started finish their update)"
       iot cancel-job --job-id "$id" --reason-code WAIT_TIMEOUT \
-        --comment "The rollout workflow waited $minutes minutes" >/dev/null
+        --comment "The workflow waited $minutes minutes" >/dev/null
       die "$id timed out in the workflow and was cancelled"
     fi
     sleep "$POLL_SECONDS"
@@ -173,7 +246,7 @@ md() { # one table cell: no pipes or line breaks
 cmd_summary() {
   need aws jq
   local id job things thing ex
-  id=$(job_id)
+  id=$(job_id ROLLOUT_JOB_ID "$JOB_PREFIX" "$ROLLBACK_PREFIX")
   job=$(iot describe-job --job-id "$id" --output json) || die "no job $id"
   jq -r '.job | "### \(.targets[0] | sub(".*/"; "")): job `\(.jobId)`", "",
     "- **Status:** \(.status)\(if .reasonCode then " (\(.reasonCode))" else "" end)",
@@ -202,7 +275,8 @@ cmd_summary() {
 
 case ${1:-} in
   create) cmd_create ;;
+  rollback) cmd_rollback ;;
   wait) cmd_wait ;;
   summary) cmd_summary ;;
-  *) die "usage: $0 create|wait|summary (see the header)" ;;
+  *) die "usage: $0 create|rollback|wait|summary (see the header)" ;;
 esac

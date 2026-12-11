@@ -231,6 +231,26 @@ fleet-rollout-wait: ## Wait for job ROLLOUT_JOB_ID; cancel it after ROLLOUT_WAIT
 fleet-rollout-summary: ## Print job ROLLOUT_JOB_ID and each device's result, from and to version as Markdown
 	@scripts/rollout.sh summary
 
+# --- Fleet rollbacks (CI: Rollback workflow; docs/rollback.md) --------------
+# A rollback job for one thing group or one device: each device switches
+# back to its other slot. Same role, script and values-through-the-
+# environment rule as the rollouts.
+ROLLBACK_GROUP ?= $(GROUP)
+ROLLBACK_THING ?= $(THING)
+export ROLLBACK_GROUP ROLLBACK_THING ROLLBACK_JOB_ID
+
+.PHONY: fleet-rollback
+fleet-rollback: ## Create the rollback job for GROUP (canary|regular|fleet) or THING (demo-ota-<serial>); ROLLBACK_JOB_ID optional
+	scripts/rollout.sh rollback
+
+.PHONY: fleet-rollback-wait
+fleet-rollback-wait: ## Wait for job ROLLBACK_JOB_ID; cancel it after ROLLOUT_WAIT_MINUTES (default 45); fail unless every device succeeded
+	ROLLOUT_JOB_ID="$$ROLLBACK_JOB_ID" scripts/rollout.sh wait
+
+.PHONY: fleet-rollback-summary
+fleet-rollback-summary: ## Print job ROLLBACK_JOB_ID and each device's result, from and to version as Markdown
+	@ROLLOUT_JOB_ID="$$ROLLBACK_JOB_ID" scripts/rollout.sh summary
+
 # The pre-provisioning hook with a fake IoT client: no AWS
 .PHONY: fleet-hook-test
 fleet-hook-test: ## Unit tests of the pre-provisioning hook (allow-list, roles, revoking older certificates)
