@@ -25,11 +25,17 @@ locals {
   # The wildcard also matches the objects (demo-ota-x/key)
   demo_bucket_arns = ["arn:aws:s3:::${var.name_prefix}-*"]
 
-  # Never granted on "*": passing any role to a service, or creating
-  # service-linked roles, would reach beyond demoOTA. Passing demo-ota-*
-  # roles is allowed by name (DemoResourcesByName). A stack that needs a
-  # service-linked role grants it for that role's ARN in this bootstrap.
-  not_on_star = ["iam:PassRole", "iam:CreateServiceLinkedRole"]
+  # Never granted on "*" (the tag-based statements): IAM is granted by
+  # name only (DemoResourcesByName: role/, policy/, instance-profile/
+  # demo-ota-*). A tag is a weaker guard than a name for permission
+  # management (attaching or writing policies, policy versions, trust),
+  # and Access Analyzer ignores tag conditions, so it reports those
+  # actions on "*" as SECURITY_WARNING (#101). This also keeps out
+  # iam:PassRole and iam:CreateServiceLinkedRole, which on "*" would reach
+  # beyond demoOTA. Every IAM resource a stack creates is named
+  # demo-ota-*; a stack that needs a service-linked role grants it for
+  # that role's ARN in this bootstrap.
+  not_on_star = ["iam:*"]
 
   # Name-prefixed resources in this account. IAM's rules for resource
   # ARNs in policies:
@@ -190,7 +196,7 @@ resource "aws_iam_role_policy" "plan" {
 
 # What any demoOTA writer may do: everything on demoOTA resources, found
 # by name prefix or by the Project tag, and create new ones only with the
-# Project tag. The apply role gets it inline; every role it creates must
+# Project tag. IAM (roles, policies, instance profiles) by name only. The apply role gets it inline; every role it creates must
 # carry the same limits as its permissions boundary (see below), so a new
 # role can never hold more than the apply role.
 data "aws_iam_policy_document" "demo_scope" {
