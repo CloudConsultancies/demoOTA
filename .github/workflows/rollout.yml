@@ -1,0 +1,105 @@
+name: Rollout
+
+# Rolls a signed bundle of a main build out to the fleet as AWS IoT jobs
+# (#75, docs/rollout.md). Run by hand on main. All logic is in make
+# targets (scripts/rollout.sh); role demo-ota-fleet (main only).
+#   canary:  a job for demo-ota-canary; waits until it is done. A failed
+#            device, an aborted job or a job not done in time stops the
+#            rollout here.
+#   fleet:   only after the canary stage succeeded, and only for
+#            "canary, then fleet": a job for demo-ota-fleet. The canaries
+#            already run the version and succeed at once.
+# Each stage writes its job and every device's result into the summary.
+on:
+  workflow_dispatch:
+    inputs:
+      build_stamp:
+        description: "Main build stamp, e.g. 2026-12-10_1435Z_d06035e (builds/<stamp>/ in the artifacts bucket)"
+        required: true
+        type: string
+      variant:
+        description: "Variant whose signed bundle is rolled out"
+        required: true
+        type: choice
+        default: blue
+        options: [green, blue, red-app-init, red-app-run, red-boot]
+      stages:
+        description: "Stages"
+        required: true
+        type: choice
+        default: "canary, then fleet"
+        options: ["canary, then fleet", "canary only"]
+
+permissions: {}
+
+# One fleet operation at a time; a second rollout waits for the first
+concurrency:
+  group: fleet
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+  FLEET_JOBS_PRESIGN_ROLE_ARN: ${{ vars.FLEET_JOBS_PRESIGN_ROLE_ARN }}
+  BUILD_STAMP: ${{ inputs.build_stamp }}
+  ROLLOUT_VARIANT: ${{ inputs.variant }}
+  ROLLOUT_STARTED_BY: ${{ github.triggering_actor }}
+  # The make target cancels a job still running after this; the jobs'
+  # timeout-minutes leave room for that and the summary
+  ROLLOUT_WAIT_MINUTES: 45
+
+jobs:
+  canary:
+    name: Canary stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      ROLLOUT_GROUP: canary
+      ROLLOUT_JOB_ID: demo-ota-rollout-${{ github.run_id }}-${{ github.run_attempt }}-canary
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_FLEET_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Create the job
+        id: create
+        run: make fleet-rollout
+      - name: Wait for the canaries
+        run: make fleet-rollout-wait
+      - name: Job summary
+        if: always() && steps.create.outcome == 'success'
+        run: make fleet-rollout-summary >> "$GITHUB_STEP_SUMMARY"
+      - name: Rollout stopped
+        if: failure() && steps.create.outcome == 'success'
+        run: echo "**The rollout stopped after the canary stage; the fleet stage does not start.**" >> "$GITHUB_STEP_SUMMARY"
+
+  fleet:
+    name: Fleet stage
+    needs: canary
+    if: inputs.stages == 'canary, then fleet'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      ROLLOUT_GROUP: fleet
+      ROLLOUT_JOB_ID: demo-ota-rollout-${{ github.run_id }}-${{ github.run_attempt }}-fleet
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_FLEET_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Create the job
+        id: create
+        run: make fleet-rollout
+      - name: Wait for the fleet
+        run: make fleet-rollout-wait
+      - name: Job summary
+        if: always() && steps.create.outcome == 'success'
+        run: make fleet-rollout-summary >> "$GITHUB_STEP_SUMMARY"
