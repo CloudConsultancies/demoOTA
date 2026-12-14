@@ -24,9 +24,9 @@ bootstrap-local: ## First apply only: use local state until the bucket exists
 # Every init here (bootstrap-init, infra-init, tf-check) uses
 # -lockfile=readonly: a provider that does not match the committed
 # .terraform.lock.hcl fails instead of being downloaded and locked
-# silently (#108, HCSEC-2026-64). To change a provider version, run
-# terraform init -upgrade in the stack by hand and commit the lock file
-# in its own pull request.
+# silently (#108, HCSEC-2026-64). Provider versions change only with
+# make tf-upgrade, in a pull request of their own
+# (docs/terraform-versions.md).
 .PHONY: bootstrap-init
 bootstrap-init: ## terraform init of the bootstrap (S3 backend, or local with the override)
 	@if [ -f $(BOOTSTRAP_DIR)/backend_override.tf ]; then \
@@ -607,6 +607,24 @@ tf-check: ## terraform fmt and validate of every stack (offline)
 	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir init -backend=false -input=false -lockfile=readonly >/dev/null; \
 	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir validate; \
 	done
+
+# Terraform and provider versions (docs/terraform-versions.md). While
+# TF_VERSION_FREEZE names an open advisory, tf-upgrade refuses to run;
+# the pull request that lifts the freeze empties it.
+TF_VERSION_FREEZE := HCSEC-2026-64 (\#108)
+
+.PHONY: tf-provider-hashes
+tf-provider-hashes: ## Compare every lock file's provider hashes with HashiCorp's published SHA256SUMS (network, read-only)
+	scripts/check-provider-hashes.sh $(TF_STACKS)
+
+.PHONY: tf-upgrade
+tf-upgrade: ## Upgrade STACK's providers (storage, build, fleet, bootstrap) within versions.tf and re-lock; refused while TF_VERSION_FREEZE is set
+	@if [ -n "$(TF_VERSION_FREEZE)" ]; then \
+	  echo "Terraform versions are frozen: $(TF_VERSION_FREEZE). See docs/terraform-versions.md."; exit 1; \
+	fi
+	TF_DATA_DIR=.terraform-check terraform -chdir=infra/$(STACK) init -backend=false -input=false -upgrade >/dev/null
+	scripts/check-provider-hashes.sh infra/$(STACK)
+	git diff --stat -- infra/$(STACK)/.terraform.lock.hcl
 
 # --- CI ---------------------------------------------------------------------
 
