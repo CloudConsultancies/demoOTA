@@ -239,7 +239,7 @@ cmd_presentation_pdf() {
   mkdir -p "$DIR/files"
   pdf="$DIR/files/demo-ota-presentation_$tag.pdf"
   # The footer shows the release tag (make presentation: the build stamp)
-  # and the month of the released commit
+  # and, on the title slide, the month of the released commit
   "$REPO_ROOT/scripts/presentation.py" --stamp "$tag" \
     --date "$(LC_ALL=C git -C "$REPO_ROOT" show -s --format=%cd --date=format:'%B %Y' HEAD)" \
     "$REPO_ROOT/docs/presentation/demo-ota.md" \

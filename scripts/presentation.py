@@ -5,9 +5,9 @@ Usage: presentation.py [--stamp TEXT] [--date TEXT] <slides.md> <template.otp> <
 
 --stamp puts TEXT in the footer of every slide, bottom left (the
 template's footer field): the release tag in a release, the build stamp
-of the commit when built locally. --date puts TEXT in the footer, bottom
-right before the page number (the template's date field, as fixed text):
-the month of the commit, e.g. "December 2026".
+of the commit when built locally. --date puts TEXT in the footer of the
+title slide, bottom right (the template's date field, as fixed text): the
+month of the commit, e.g. "December 2026".
 
 With <out.pdf>, the .odp is also exported as PDF by LibreOffice, run
 headless (`soffice`, or `libreoffice` as the snap names it).
@@ -38,7 +38,7 @@ import zipfile
 BODY_X, BODY_Y, BODY_W, BODY_H = 2.0, 3.9, 24.0, 9.7
 IMG_TOP, IMG_BOTTOM = 3.7, 14.2          # leave the page number free
 SPLIT_TEXT_W, SPLIT_GAP = 10.0, 0.6      # bullets left, diagram right
-STAMP = ""                               # set by footer_field: the pages' footer fields
+FIELDS = {"dp1": "", "dp3": ""}         # footer fields per page style (title; others), by footer_field
 
 EXTRA_STYLES = (
     '<style:style style:name="T1" style:family="text">'
@@ -194,20 +194,20 @@ def notes(n, style, lines):
 
 def page(n, s, pictures):
     if s.level == 1:
-        return (f'<draw:page draw:name="page{n}" draw:style-name="dp1" draw:master-page-name="Front_20_page"{STAMP}'
+        return (f'<draw:page draw:name="page{n}" draw:style-name="dp1" draw:master-page-name="Front_20_page"{FIELDS["dp1"]}'
                 ' presentation:presentation-page-layout-name="AL1T0">'
                 + frame("pr1", "title", 2, 3.2, 22, 6.2, paragraphs([s.title]))
                 + frame("pr2", "subtitle", 2, 10.3, 22, 2.4, paragraphs(s.lines), "P1")
                 + notes(n, "pr3", s.notes) + "</draw:page>")
     if s.level == 2:
-        return (f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="Section"{STAMP}'
+        return (f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="Section"{FIELDS["dp3"]}'
                 ' presentation:presentation-page-layout-name="AL1T0">'
                 + frame("pr4", "title", 3, 3.2, 21, 5.8, paragraphs([s.title]))
                 + frame("pr5", "subtitle", 3, 9.9, 21, 2.4, paragraphs(s.lines), "P1")
                 + notes(n, "pr6", s.notes) + "</draw:page>")
     if s.lines:
         sys.exit(f"{s.title}: text on a general slide must be bullets")
-    parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"{STAMP}'
+    parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"{FIELDS["dp3"]}'
              ' presentation:presentation-page-layout-name="AL2T1">',
              frame("pr7", "title", 2, 0.9, 24, 2.3, paragraphs([s.title]))]
     # Bullets beside a diagram get SPLIT_TEXT_W; beside pictures of a set
@@ -261,13 +261,13 @@ def export_pdf(odp, pdf):
     print(f"{pdf}: exported by {os.path.basename(soffice)}")
 
 
-def footer_field(content, field, text):
-    """Show text in a footer field of the masters, on every slide: field
-    "footer" (bottom left) or "date-time" (bottom right)."""
-    global STAMP
+def footer_field(content, field, text, styles=("dp1", "dp3")):
+    """Show text in a footer field of the masters, on the slides of the
+    page styles: dp1 the title slide, dp3 all others. Field "footer"
+    (bottom left) or "date-time" (bottom right)."""
     name = {"footer": "ftr1", "date-time": "dtd1"}[field]
-    STAMP += f' presentation:use-{field}-name="{name}"'
-    for dp in ("dp1", "dp3"):
+    for dp in styles:
+        FIELDS[dp] += f' presentation:use-{field}-name="{name}"'
         content, n = re.subn(rf'(<style:style style:name="{dp}" style:family="drawing-page">'
                              rf'<style:drawing-page-properties[^>]*?)presentation:display-{field}="false"',
                              rf'\1presentation:display-{field}="true"', content, count=1)
@@ -286,7 +286,7 @@ def main(md_path, template, out, pdf=None, stamp=None, date=None):
     if stamp:
         content = footer_field(content, "footer", stamp)
     if date:
-        content = footer_field(content, "date-time", date)
+        content = footer_field(content, "date-time", date, ("dp1",))
     pictures = {}
     pages = "".join(page(n, s, pictures) for n, s in enumerate(slides, 1))
     content = content.replace("</office:automatic-styles>", EXTRA_STYLES + "</office:automatic-styles>", 1)

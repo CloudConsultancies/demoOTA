@@ -642,7 +642,8 @@ aws-identity: ## Show the AWS identity of the current credentials
 # shows PRESENTATION_STAMP bottom left: the build stamp of HEAD
 # (scripts/build-stamp.sh), plus "-dirty" when docs/presentation has
 # uncommitted changes; the release shows its tag instead (scripts/release.sh
-# presentation-pdf). Bottom right: PRESENTATION_DATE, the month of HEAD.
+# presentation-pdf). Title slide, bottom right: PRESENTATION_DATE, the month
+# of HEAD.
 
 PRESENTATION_SRC := docs/presentation/demo-ota.md docs/presentation/template.otp
 PRESENTATION_OUT := build/presentation
