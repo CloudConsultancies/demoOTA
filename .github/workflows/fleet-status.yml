@@ -10,7 +10,8 @@ on:
       stale_minutes:
         description: "A device that hasn't reported for more than this many minutes is shown as stale"
         required: true
-        type: string
+        type: choice
+        options: ["15", "30", "60", "120"]
         default: "30"
 
 permissions: {}

@@ -13,16 +13,22 @@
 #                  shadow's last_job when it is the same job
 #   last reported  when the agent last wrote its reported state (the
 #                  shadow's metadata timestamp). The agent writes it at
-#                  least every 10 minutes while connected: a device that
-#                  hasn't for FLEET_STALE_MINUTES is stale
+#                  least every HEARTBEAT_MINUTES while connected: a device
+#                  that hasn't for FLEET_STALE_MINUTES is stale
 #
 # Environment:
-#   FLEET_STALE_MINUTES  default 30
+#   FLEET_STALE_MINUTES  default 30, at least MIN_STALE_MINUTES
 #   AWS_REGION           default eu-north-1
 set -euo pipefail
 
 PREFIX=demo-ota
 STALE_MINUTES=${FLEET_STALE_MINUTES:-30}
+# A connected agent rewrites its shadow this often (shadowEvery in
+# agent/agent.go), checked on a 30-second tick
+HEARTBEAT_MINUTES=10
+# A shorter stale limit would mark healthy devices stale between two
+# heartbeats (#109): the heartbeat plus slack
+MIN_STALE_MINUTES=15
 # A reason longer than this is cut in the table (the job summaries of the
 # Rollout and Rollback workflows have it in full)
 REASON_MAX=120
@@ -140,6 +146,7 @@ row() {
 main() {
   need aws jq
   [[ $STALE_MINUTES =~ ^[1-9][0-9]*$ ]] || die "FLEET_STALE_MINUTES must be a number of minutes, not '$STALE_MINUTES'"
+  (( STALE_MINUTES >= MIN_STALE_MINUTES )) || die "FLEET_STALE_MINUTES must be at least $MIN_STALE_MINUTES, not $STALE_MINUTES: a connected agent reports only every $HEARTBEAT_MINUTES minutes, so a shorter limit marks healthy devices stale"
   TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
   NOW=$(date +%s)
   ENDPOINT=$(iot describe-endpoint --endpoint-type iot:Data-ATS --query endpointAddress --output text)
@@ -159,7 +166,7 @@ main() {
   rows=$(for t in $things; do row "$t"; done 3>"$TMP/stale")
   count=$(wc -l <<<"$things")
   stale=$(grep -c . "$TMP/stale" || true)
-  echo "$count device(s) at $(utc "$NOW"), $stale stale (no report for more than $STALE_MINUTES minutes; a connected agent reports every 10)."
+  echo "$count device(s) at $(utc "$NOW"), $stale stale (no report for more than $STALE_MINUTES minutes; a connected agent reports every $HEARTBEAT_MINUTES)."
   echo
   echo "| Device | Groups | Version | Colour | Slot | Last job | Result | Last reported |"
   echo "|---|---|---|---|---|---|---|---|"
