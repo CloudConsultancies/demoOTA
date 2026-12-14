@@ -21,12 +21,18 @@ help: ## List the targets
 bootstrap-local: ## First apply only: use local state until the bucket exists
 	printf 'terraform {\n  backend "local" {}\n}\n' > $(BOOTSTRAP_DIR)/backend_override.tf
 
+# Every init here (bootstrap-init, infra-init, tf-check) uses
+# -lockfile=readonly: a provider that does not match the committed
+# .terraform.lock.hcl fails instead of being downloaded and locked
+# silently (#108, HCSEC-2026-64). Provider versions change only with
+# make tf-upgrade, in a pull request of their own
+# (docs/terraform-versions.md).
 .PHONY: bootstrap-init
 bootstrap-init: ## terraform init of the bootstrap (S3 backend, or local with the override)
 	@if [ -f $(BOOTSTRAP_DIR)/backend_override.tf ]; then \
-	  $(BOOTSTRAP_TF) init; \
+	  $(BOOTSTRAP_TF) init -lockfile=readonly; \
 	else \
-	  $(BOOTSTRAP_TF) init -backend-config="bucket=$(TFSTATE_BUCKET)"; \
+	  $(BOOTSTRAP_TF) init -lockfile=readonly -backend-config="bucket=$(TFSTATE_BUCKET)"; \
 	fi
 
 # The plan is saved (tfplan, git-ignored) and bootstrap-apply applies
@@ -110,7 +116,7 @@ COST_SUMMARY       = $(INFRA_DIR)/cost-summary.md
 
 .PHONY: infra-init
 infra-init: ## terraform init of STACK (storage, build, fleet; default: storage) with the S3 backend
-	$(INFRA_TF) init -input=false -backend-config="bucket=$(AWS_TFSTATE_BUCKET)"
+	$(INFRA_TF) init -input=false -lockfile=readonly -backend-config="bucket=$(AWS_TFSTATE_BUCKET)"
 
 # Saves the plan (tfplan, git-ignored) and a Markdown summary of it
 # (plan-summary.md, git-ignored) for the pull request comment.
@@ -598,9 +604,27 @@ tf-check: ## terraform fmt and validate of every stack (offline)
 	terraform fmt -check -recursive infra
 	@set -e; for dir in $(TF_STACKS); do \
 	  echo "validate $$dir"; \
-	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir init -backend=false -input=false >/dev/null; \
+	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir init -backend=false -input=false -lockfile=readonly >/dev/null; \
 	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir validate; \
 	done
+
+# Terraform and provider versions (docs/terraform-versions.md). While
+# TF_VERSION_FREEZE names an open advisory, tf-upgrade refuses to run;
+# the pull request that lifts the freeze empties it.
+TF_VERSION_FREEZE := HCSEC-2026-64 (\#108)
+
+.PHONY: tf-provider-hashes
+tf-provider-hashes: ## Compare every lock file's provider hashes with HashiCorp's published SHA256SUMS (network, read-only)
+	scripts/check-provider-hashes.sh $(TF_STACKS)
+
+.PHONY: tf-upgrade
+tf-upgrade: ## Upgrade STACK's providers (storage, build, fleet, bootstrap) within versions.tf and re-lock; refused while TF_VERSION_FREEZE is set
+	@if [ -n "$(TF_VERSION_FREEZE)" ]; then \
+	  echo "Terraform versions are frozen: $(TF_VERSION_FREEZE). See docs/terraform-versions.md."; exit 1; \
+	fi
+	TF_DATA_DIR=.terraform-check terraform -chdir=infra/$(STACK) init -backend=false -input=false -upgrade >/dev/null
+	scripts/check-provider-hashes.sh infra/$(STACK)
+	git diff --stat -- infra/$(STACK)/.terraform.lock.hcl
 
 # --- CI ---------------------------------------------------------------------
 
