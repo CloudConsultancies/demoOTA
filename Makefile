@@ -631,3 +631,11 @@ tf-upgrade: ## Upgrade STACK's providers (storage, build, fleet, bootstrap) with
 .PHONY: aws-identity
 aws-identity: ## Show the AWS identity of the current credentials
 	aws sts get-caller-identity
+
+# --- Presentation ------------------------------------------------------------
+
+PRESENTATION_DIR := docs/presentation
+
+.PHONY: presentation
+presentation: ## Build the presentation (.odp) from its Markdown and the Impress template
+	scripts/presentation.py $(PRESENTATION_DIR)/demo-ota.md $(PRESENTATION_DIR)/template.otp $(PRESENTATION_DIR)/demo-ota.odp

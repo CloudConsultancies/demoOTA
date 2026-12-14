@@ -7,8 +7,14 @@ Format:
 - `##`  section slide
 - `###` general slide: bullets go on the slide
 - `Notes:` speaker notes for the slide above (not shown on the slide)
+- Two-space indent: a sub-point. **bold** and `code` are kept.
 - Diagrams are the existing draw.io files in docs/; the slides reuse them,
-  so each diagram has one source.
+  so each diagram has one source. A slide with a diagram shows it on the
+  right, its bullets on the left (or the diagram alone).
+
+Edit this file, then run `make presentation` to rebuild demo-ota.odp from it
+and the template (template.otp). Changes made only in the .odp are lost at
+the next rebuild.
 
 Audience: engineers, device makers and project managers. Length: about 30
 minutes, 25 slides.
@@ -16,8 +22,7 @@ minutes, 25 slides.
 
 # demoOTA
 
-Over-the-air updates for a Raspberry Pi 4 fleet: built in AWS, driven from
-GitHub Actions, designed and built together with an AI coding agent
+Over-the-air updates for a Raspberry Pi 4 fleet · CloudConsultancies · December 2026
 
 Notes: Today: how a fleet of embedded Linux devices is updated safely, the way it
 is done in production, shown on real Raspberry Pis on the desk. We look at the
@@ -46,13 +51,11 @@ product on the market, but it produces the evidence a product would need.
 
 ### Goal and objectives
 
-| # | Objective |
-|---|---|
-| O1 | Fleet rollout of the whole OS image, with automatic rollback on failure |
-| O2 | Evidence for every release and rollout |
-| O3 | Cost within budget |
-| O4 | Secure by design |
-| O5 | Repeatable from `main`, through `make` and CI only |
+- **O1** Fleet rollout of the whole OS image, with automatic rollback on failure
+- **O2** Evidence for every release and rollout
+- **O3** Cost within budget
+- **O4** Secure by design
+- **O5** Repeatable from `main`, through `make` and CI only
 
 Notes: These are the objectives in the project charter. O1 is the main one,
 measured by five OTA scenarios that we will see later. An objective counts as
@@ -125,13 +128,11 @@ Notes: The scenarios are the success criteria of objective O1.
 
 ### Five images from every build
 
-| Image | Purpose |
-|---|---|
-| **green** | default image, flashed once |
-| **blue** | a regular, working update |
-| **red-boot** | broken: kernel panic, the boot counter falls back |
-| **red-app-init** | broken: the web app fails at every start |
-| **red-app-run** | broken: the web app fails after a while |
+- **green**: default image, flashed once
+- **blue**: a regular, working update
+- **red-boot**: broken, kernel panic; the boot counter falls back
+- **red-app-init**: broken, the web app fails at every start
+- **red-app-run**: broken, the web app fails after a while
 
 Notes: Every build makes all five, so any scenario can be shown from one build.
 The web app's page takes the image's colour, so the audience sees at a glance
@@ -303,13 +304,9 @@ work, so we would not use them.
 
 ### Status, roadmap and links
 
-| Phase | Content |
-|---|---|
-| 0–2 | Foundation, image build, device update: done |
-| 3 | Fleet backend (provisioning, agent, rollout, rollback, fleet status): done |
-| 4–5 | Scenarios and fleet scenarios as runbooks, with evidence: next |
-| R1.0.0 | The end of the roadmap |
-
+- **Done:** foundation, image build, device update, fleet backend
+- **Next:** the scenarios and fleet scenarios as runbooks, with evidence
+- **R1.0.0** marks the end of the roadmap
 - Repository: `CloudConsultancies/demoOTA` (README, project charter)
 
 Notes: Releases are `R0.y.z` until the roadmap is done; `R1.0.0` marks its end.
