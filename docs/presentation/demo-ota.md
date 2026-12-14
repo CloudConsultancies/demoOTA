@@ -325,8 +325,8 @@ work, so we would not use them.
 
 - AI agent: **Claude Code**, Anthropic's coding agent
 - Model: mostly **Claude Opus 5.5**
-- IDE: **Grok Builder** (formerly Cursor), with the Claude Code extension
 - Plan: **Claude Pro** (individual)
+- IDE: **Grok Builder** (formerly Cursor), with the Claude Code extension
 - From the idea to **R1.0.0** in about **three weeks**
 - AWS costs during the three weeks of development: about **€10**
 
