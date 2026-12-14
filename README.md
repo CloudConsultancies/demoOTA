@@ -313,3 +313,9 @@ The project's mandate (purpose, measurable objectives, scope, milestones,
 budget, roles and the project manager's authority) is set out in the
 [project charter](docs/project-charter.md), aligned with the PMBOK Guide,
 8th edition.
+
+The [presentation](docs/presentation/demo-ota.odp) (LibreOffice Impress, about
+30 minutes) explains the goal, the architecture, the OTA scenarios and the
+AI-assisted way of working. Its source is
+[docs/presentation/demo-ota.md](docs/presentation/demo-ota.md); `make
+presentation` builds the `.odp` from it.
