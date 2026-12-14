@@ -28,7 +28,7 @@ minutes, 25 slides.
 
 # demoOTA
 
-Over-the-air updates for a Raspberry Pi 4 fleet · CloudConsultancies · December 2026
+Over-the-air updates for a Raspberry Pi 4 fleet · December 2026
 
 Notes: Today: how a fleet of embedded Linux devices is updated safely, the way it
 is done in production, shown on real Raspberry Pis on the desk. We look at the
@@ -337,4 +337,4 @@ R1.0.0 took about three weeks: design, image, fleet backend, GitHub
 workflows, documentation and this presentation. The agent ran on an
 individual Claude Pro plan, about €15 per month. The AWS spend over the
 three weeks of development was about €10. Everything shown today is in the
-repository CloudConsultancies/demoOTA. Questions.
+demoOTA repository. Questions.
