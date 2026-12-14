@@ -10,8 +10,8 @@ Format:
 - Two-space indent: a sub-point. **bold** and `code` are kept.
 - `![alt](picture.svg){width=4cm}`: a picture (SVG or PNG) of that width,
   next to the bullets; several are stacked (a logo, screenshots).
-- app-green.png and app-blue.png are screenshots of the web app (app/),
-  run locally with the sample values in app/testdata, cropped to the top.
+- app-green.png and app-blue.png are screenshots of the web app on the
+  Pis of the fleet (2026-12-14).
 - Diagrams are the existing draw.io files in docs/; the slides reuse them,
   so each diagram has one source. A slide with a diagram shows it on the
   right, its bullets on the left (or the diagram alone).
@@ -204,7 +204,8 @@ issue, not a review at the end.
   key only for `main`)
 - Mutual TLS between device and cloud, a certificate per device
 - Private keys stay where they are created; CI uses OIDC, no long-lived keys
-- Least privilege: a device sees only its own jobs and shadow
+- Least privilege: every role (CI, device, claim) has only the permissions
+  it needs; a device sees only its own jobs and shadow
 - Private, encrypted storage; read-only root file system; no login on the device
 
 Notes: These are the charter's security requirements NFR1.1 to NFR1.5. Each one
@@ -268,10 +269,14 @@ decision is recorded in the issue.
   - **drawio-diagram**: one editable diagram file plus a text description
   - **cost-impact**: a cost section for every cloud change
 - The rules live in the repository and evolve through PRs like the code
+- The AI workflow itself was defined and agreed together: the agent
+  proposed, the project owner decided
 
 Notes: Repeated work follows a written procedure instead of being improvised
 each time. That makes the agent's work predictable and reviewable. When
-something goes wrong, the fix is often a change to a skill or a rule.
+something goes wrong, the fix is often a change to a skill or a rule. The
+workflow was not given to the agent: it was worked out together, the agent
+proposing and the project owner deciding.
 
 ### Where a person decides
 
@@ -298,7 +303,7 @@ Notes: Speed of implementation moved the bottleneck to review. A diff can be
 correct and still not fit the rest of the system. An independent reviewer
 with a different agent and the whole code in view is the next improvement.
 
-### Working on several issues in parallel
+### Lesson: working on several issues in parallel
 
 - Problem: one checkout means switching branches between issues
 - Option: git worktrees, one folder per issue branch, one IDE window and one
@@ -321,12 +326,15 @@ work, so we would not use them.
 - AI agent: **Claude Code**, Anthropic's coding agent
 - Model: mostly **Claude Opus 5.5**
 - IDE: **Grok Builder** (formerly Cursor), with the Claude Code extension
+- Plan: **Claude Pro** (individual)
 - From the idea to **R1.0.0** in about **three weeks**
-- Repository: `CloudConsultancies/demoOTA` (README, project charter)
+- AWS costs during the three weeks of development: about **€10**
 
 Notes: The AI agent in every step of this project was Claude Code, running
 in the Grok Builder IDE, formerly Cursor. Most of the work was done with the
 model Claude Opus 5.5. From the first commit on 25 November 2026 to release
 R1.0.0 took about three weeks: design, image, fleet backend, GitHub
-workflows, documentation and this presentation. Everything shown today is in
-the repository. Questions.
+workflows, documentation and this presentation. The agent ran on an
+individual Claude Pro plan, about €15 per month. The AWS spend over the
+three weeks of development was about €10. Everything shown today is in the
+repository CloudConsultancies/demoOTA. Questions.
