@@ -263,20 +263,27 @@ decision is recorded in the issue.
 ### Way of working: the AI workflow
 
 - `.claude/CLAUDE.md`: principles, architecture constraints, access rules
-- Project skills in `.claude/skills/`:
-  - **issue-draft**: draft in the chat, create only after approval
-  - **work-on-issue**: status, branch, commits, PR, never merge
-  - **drawio-diagram**: one editable diagram file plus a text description
-  - **cost-impact**: a cost section for every cloud change
+- Project skills: issue-draft, work-on-issue, drawio-diagram, cost-impact
+- **Context is everything**: the agent knows only what is written down
+  - rules, skills, the issue and its comments, the docs, a memory across chats
+  - one chat per issue keeps the context focused
 - The rules live in the repository and evolve through PRs like the code
 - The AI workflow itself was defined and agreed together: the agent
   proposed, the project owner decided
 
 Notes: Repeated work follows a written procedure instead of being improvised
-each time. That makes the agent's work predictable and reviewable. When
-something goes wrong, the fix is often a change to a skill or a rule. The
-workflow was not given to the agent: it was worked out together, the agent
-proposing and the project owner deciding.
+each time, written as project skills in .claude/skills/: issue-draft drafts an issue in the chat and creates it only after
+approval; work-on-issue covers status, branch, commits and the pull request,
+and never merges; drawio-diagram gives one editable diagram plus a text
+description; cost-impact adds a cost section to every cloud change. That
+makes the agent's work predictable and reviewable. The quality of the work
+depends on the context the agent gets: it starts every chat knowing nothing
+beyond what is written in the repository, the issue and its memory notes.
+That is why decisions go into issue comments, rules into CLAUDE.md, and
+each issue gets its own chat, so unrelated work does not dilute the context.
+When something goes wrong, the fix is often a change to a skill, a rule or
+the context. The workflow was not given to the agent: it was worked out
+together, the agent proposing and the project owner deciding.
 
 ### Where a person decides
 
