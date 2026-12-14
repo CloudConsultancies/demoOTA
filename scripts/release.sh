@@ -9,6 +9,8 @@
 #   collect          download the build's release artefacts, check each
 #                    against its build-info file (role demo-ota-release)
 #   readme-pdf       README.md as PDF (pandoc + headless Chrome)
+#   presentation-pdf the presentation as PDF, made from its Markdown and
+#                    template (scripts/presentation.py + LibreOffice)
 #   manifest         the release manifest and the GitHub release notes
 #   upload           everything to release/R<x.y.z>/, new objects only,
 #                    each locked in governance mode (role demo-ota-release)
@@ -230,11 +232,23 @@ cmd_readme_pdf() {
   echo "Wrote $pdf"
 }
 
+# --- presentation-pdf ----------------------------------------------------------
+cmd_presentation_pdf() {
+  local tag pdf
+  tag=$(tag_name)
+  mkdir -p "$DIR/files"
+  pdf="$DIR/files/demo-ota-presentation_$tag.pdf"
+  "$REPO_ROOT/scripts/presentation.py" "$REPO_ROOT/docs/presentation/demo-ota.md" \
+    "$REPO_ROOT/docs/presentation/template.otp" "$DIR/presentation/demo-ota.odp" "$pdf"
+  [[ -s $pdf ]] || die "no PDF written"
+  echo "Wrote $pdf"
+}
+
 # --- manifest ------------------------------------------------------------------
 # Files that go onto the GitHub release (the repo is public): no SD card
 # image (the fleet's Wi-Fi and the claim key are in its data partition), no
 # bundle, no build-info files
-public() { [[ $1 =~ (-sbom_.*\.spdx\.tar\.zst|-cve-summary_.*\.md|README_.*\.pdf|-release-manifest_.*\.json)$ ]]; }
+public() { [[ $1 =~ (-sbom_.*\.spdx\.tar\.zst|-cve-summary_.*\.md|README_.*\.pdf|presentation_.*\.pdf|-release-manifest_.*\.json)$ ]]; }
 
 retention_days() {
   aws s3api get-bucket-lifecycle-configuration --bucket "$(bucket)" \
@@ -268,14 +282,14 @@ cmd_manifest() {
               source: ("s3://" + $bucket + "/builds/" + $stamp + "/")},
       location: ("s3://" + $bucket + "/" + $prefix),
       retention: {days: $days, object_lock: "GOVERNANCE", retain_until: $until},
-      presentation: "not available (#42)",
+      presentation: ("demo-ota-presentation_" + $tag + ".pdf"),
       released_at: $at, workflow_run: $run, files: $files}' >"$manifest"
   cat "$manifest"
   # The GitHub release's notes; GitHub appends its generated changelog
   jq -r '"Release **\(.release)** of commit \(.commit).\n",
     "- Image build: \(.build.stamp) (commit \(.build.commit)\(if .build.built_for_this_release then ", built for this release" else "" end))",
     "- Artefacts: `\(.location)`, locked until \(.retention.retain_until) (\(.retention.days) days, Object Lock in governance mode)",
-    "- Presentation: \(.presentation)",
+    "- Presentation: `\(.presentation)`",
     "- The SD card image and the signed bundle are in S3 only: the card has the fleet'"'"'s Wi-Fi and the provisioning claim in its data partition.\n",
     "| File | SHA-256 | Here |", "|---|---|---|",
     (.files[] | "| `\(.file)` | `\(.sha256)` | \(if .on_github_release then "yes" else "S3 only" end) |"),
@@ -381,10 +395,11 @@ case ${1:-} in
   find-build) cmd_find_build ;;
   collect) cmd_collect ;;
   readme-pdf) cmd_readme_pdf ;;
+  presentation-pdf) cmd_presentation_pdf ;;
   manifest) cmd_manifest ;;
   upload) cmd_upload ;;
   tag) cmd_tag ;;
   github-release) cmd_github_release ;;
   tag-ruleset) cmd_tag_ruleset ;;
-  *) die "usage: $0 check|find-build|collect|readme-pdf|manifest|upload|tag|github-release|tag-ruleset" ;;
+  *) die "usage: $0 check|find-build|collect|readme-pdf|presentation-pdf|manifest|upload|tag|github-release|tag-ruleset" ;;
 esac
