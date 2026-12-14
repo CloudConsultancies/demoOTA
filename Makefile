@@ -639,3 +639,8 @@ PRESENTATION_DIR := docs/presentation
 .PHONY: presentation
 presentation: ## Build the presentation (.odp) from its Markdown and the Impress template
 	scripts/presentation.py $(PRESENTATION_DIR)/demo-ota.md $(PRESENTATION_DIR)/template.otp $(PRESENTATION_DIR)/demo-ota.odp
+
+.PHONY: presentation-pdf
+presentation-pdf: presentation ## The presentation as PDF (needs LibreOffice: soffice, or libreoffice from the snap)
+	@soffice=$$(command -v soffice || command -v libreoffice) || { echo "LibreOffice not found: install it"; exit 1; }; \
+	$$soffice --headless --convert-to pdf --outdir $(PRESENTATION_DIR) $(PRESENTATION_DIR)/demo-ota.odp

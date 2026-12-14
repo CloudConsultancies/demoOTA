@@ -315,7 +315,7 @@ budget, roles and the project manager's authority) is set out in the
 8th edition.
 
 The [presentation](docs/presentation/demo-ota.odp) (LibreOffice Impress, about
-30 minutes) explains the goal, the architecture, the OTA scenarios and the
-AI-assisted way of working. Its source is
-[docs/presentation/demo-ota.md](docs/presentation/demo-ota.md); `make
-presentation` builds the `.odp` from it.
+30 minutes; also as [PDF](docs/presentation/demo-ota.pdf)) explains the goal,
+the architecture, the OTA scenarios and the AI-assisted way of working. Its
+source is [docs/presentation/demo-ota.md](docs/presentation/demo-ota.md);
+`make presentation` builds the `.odp` from it, `make presentation-pdf` both.

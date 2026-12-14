@@ -12,9 +12,10 @@ Format:
   so each diagram has one source. A slide with a diagram shows it on the
   right, its bullets on the left (or the diagram alone).
 
-Edit this file, then run `make presentation` to rebuild demo-ota.odp from it
-and the template (template.otp). Changes made only in the .odp are lost at
-the next rebuild.
+Edit this file, then run `make presentation-pdf` to rebuild demo-ota.odp
+from it and the template (template.otp), and demo-ota.pdf from the .odp
+(needs LibreOffice; `make presentation` builds only the .odp). Commit all
+three. Changes made only in the .odp are lost at the next rebuild.
 
 Audience: engineers, device makers and project managers. Length: about 30
 minutes, 25 slides.
