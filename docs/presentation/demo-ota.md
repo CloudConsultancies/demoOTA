@@ -8,8 +8,10 @@ Format:
 - `###` general slide: bullets go on the slide
 - `Notes:` speaker notes for the slide above (not shown on the slide)
 - Two-space indent: a sub-point. **bold** and `code` are kept.
-- `![alt](picture.svg){width=4cm}`: a picture of that width (a logo),
-  next to the bullets.
+- `![alt](picture.svg){width=4cm}`: a picture (SVG or PNG) of that width,
+  next to the bullets; several are stacked (a logo, screenshots).
+- app-green.png and app-blue.png are screenshots of the web app (app/),
+  run locally with the sample values in app/testdata, cropped to the top.
 - Diagrams are the existing draw.io files in docs/; the slides reuse them,
   so each diagram has one source. A slide with a diagram shows it on the
   right, its bullets on the left (or the diagram alone).
@@ -134,6 +136,9 @@ Notes: The scenarios are the success criteria of objective O1.
 
 ### Five images from every build
 
+![The web app on green](app-green.png){width=7cm}
+![The web app on blue](app-blue.png){width=7cm}
+
 - **green**: default image, flashed once
 - **blue**: a regular, working update
 - **red-boot**: broken, kernel panic; the boot counter falls back
@@ -142,7 +147,8 @@ Notes: The scenarios are the success criteria of objective O1.
 
 Notes: Every build makes all five, so any scenario can be shown from one build.
 The web app's page takes the image's colour, so the audience sees at a glance
-which image is running. The three reds break the device at three different
+which image is running: on the right green, then blue after the update, in
+the other slot (B). The three reds break the device at three different
 points: boot, app start, and later at run time.
 
 ### Regular update

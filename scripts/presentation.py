@@ -9,7 +9,8 @@ headless (`soffice`, or `libreoffice` as the snap names it).
 The Markdown format is described at the top of docs/presentation/demo-ota.md:
 `#` title slide, `##` section slide, `###` general slide, `- ` bullets (two
 spaces indent a sub-point), `![alt](path.svg)` a diagram (shown as large
-as fits), `![alt](path.svg){width=3cm}` a picture of that width, `Notes:`
+as fits), `![alt](path.png){width=3cm}` a picture (SVG or PNG) of that width
+(several are stacked), `Notes:`
 speaker notes. **bold** and `code` are kept; HTML comments are skipped.
 
 The template's three master pages (Front page, Section, General) and its
@@ -52,7 +53,7 @@ class Slide:
         self.title = title
         self.lines = []             # subtitle lines (levels 1 and 2)
         self.bullets = []           # (depth, text)
-        self.image = None           # (alt, path, width in cm or None)
+        self.images = []            # (alt, path, width in cm or None)
         self.notes = []
 
 
@@ -77,10 +78,10 @@ def parse(md_path):
             continue
         m = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)(?:\{width=([\d.]+)cm\})?$", raw.strip())
         if m:
-            if cur.image:
-                sys.exit(f"{cur.title}: one picture per slide")
             width = float(m.group(3)) if m.group(3) else None
-            cur.image = (m.group(1), os.path.join(os.path.dirname(md_path), m.group(2)), width)
+            cur.images.append((m.group(1), os.path.join(os.path.dirname(md_path), m.group(2)), width))
+            if len(cur.images) > 1 and not all(i[2] for i in cur.images):
+                sys.exit(f"{cur.title}: a diagram (no width) must be the slide's only picture")
             continue
         m = re.match(r"^( *)- (.+)$", raw)
         if m:
@@ -131,9 +132,22 @@ def bullet_list(bullets):
     return "".join(out)
 
 
-def svg_size(path):
-    head = open(path, encoding="utf-8").read()
-    svg = re.search(r"<svg\b[^>]*>", head).group(0)
+MIME = {".svg": "image/svg+xml", ".png": "image/png"}
+
+
+def mime(path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in MIME:
+        sys.exit(f"{path}: only SVG and PNG pictures are supported")
+    return MIME[ext]
+
+
+def image_size(path):
+    """Width and height in pixels (PNG) or user units (SVG); only the ratio counts."""
+    if mime(path) == "image/png":
+        head = open(path, "rb").read(24)
+        return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    svg = re.search(r"<svg\b[^>]*>", open(path, encoding="utf-8").read()).group(0)
     w = re.search(r'\bwidth="([\d.]+)', svg)
     h = re.search(r'\bheight="([\d.]+)', svg)
     return float(w.group(1)), float(h.group(1))
@@ -141,7 +155,7 @@ def svg_size(path):
 
 def fit(path, x, y, w, h):
     """The largest box with the image's aspect ratio, centred in (x, y, w, h)."""
-    iw, ih = svg_size(path)
+    iw, ih = image_size(path)
     scale = min(w / iw, h / ih)
     fw, fh = iw * scale, ih * scale
     return x + (w - fw) / 2, y + (h - fh) / 2, fw, fh
@@ -189,34 +203,36 @@ def page(n, s, pictures):
     parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"'
              ' presentation:presentation-page-layout-name="AL2T1">',
              frame("pr7", "title", 2, 0.9, 24, 2.3, paragraphs([s.title]))]
-    width = s.image[2] if s.image else None
-    # Bullets beside a diagram get SPLIT_TEXT_W; beside a picture of a set
-    # width (a logo), all the width the picture leaves
-    if not s.image:
+    # Bullets beside a diagram get SPLIT_TEXT_W; beside pictures of a set
+    # width (a logo, screenshots), all the width the widest leaves. Pictures
+    # of a set width are stacked in their column, centred.
+    width = max((i[2] for i in s.images), default=None) if s.images else None
+    if not s.images:
         text_w = BODY_W
     elif width:
         text_w = BODY_W - width - 2 * SPLIT_GAP
     else:
         text_w = SPLIT_TEXT_W
-    img_x, img_w = BODY_X, BODY_W
+    col_x, col_w = BODY_X, BODY_W
     if s.bullets:
         parts.append(frame("pr8", "outline", BODY_X, BODY_Y, text_w, BODY_H, bullet_list(s.bullets)))
-        img_x, img_w = BODY_X + text_w + SPLIT_GAP, BODY_W - text_w - SPLIT_GAP
-    if s.image:
-        alt, path, width = s.image
+        col_x, col_w = BODY_X + text_w + SPLIT_GAP, BODY_W - text_w - SPLIT_GAP
+    if width:
+        sizes = [(w, w * image_size(p)[1] / image_size(p)[0]) for _, p, w in s.images]
+        y = BODY_Y + (BODY_H - sum(h for _, h in sizes) - SPLIT_GAP * (len(sizes) - 1)) / 2
+        boxes = []
+        for w, h in sizes:
+            boxes.append((col_x + (col_w - w) / 2, y, w, h))
+            y += h + SPLIT_GAP
+    elif s.images:
+        boxes = [fit(s.images[0][1], col_x, IMG_TOP, col_w, IMG_BOTTOM - IMG_TOP)]
+    for (alt, path, _), (x, y, w, h) in zip(s.images, boxes if s.images else []):
         name = "Pictures/" + os.path.basename(path)
         pictures[name] = path
-        if width:   # a picture of a set width, centred in its column
-            iw, ih = svg_size(path)
-            img_x, img_w = img_x + (img_w - width) / 2, width
-            x, y, w, h = fit(path, img_x, BODY_Y, img_w, min(BODY_H, width * ih / iw))
-            y = BODY_Y + (BODY_H - h) / 2
-        else:
-            x, y, w, h = fit(path, img_x, IMG_TOP, img_w, IMG_BOTTOM - IMG_TOP)
         parts.append(f'<draw:frame draw:style-name="gr2" draw:layer="layout" svg:width="{w:.3f}cm"'
                      f' svg:height="{h:.3f}cm" svg:x="{x:.3f}cm" svg:y="{y:.3f}cm">'
                      f'<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed"'
-                     ' xlink:actuate="onLoad" draw:mime-type="image/svg+xml"><text:p/></draw:image>'
+                     f' xlink:actuate="onLoad" draw:mime-type="{mime(path)}"><text:p/></draw:image>'
                      f'<svg:title>{html.escape(alt, quote=False)}</svg:title></draw:frame>')
     parts.append(notes(n, "pr9", s.notes) + "</draw:page>")
     return "".join(parts)
@@ -252,7 +268,7 @@ def main(md_path, template, out, pdf=None):
     manifest = tpl.read("META-INF/manifest.xml").decode("utf-8")
     manifest = manifest.replace("presentation-template", "presentation")
     manifest = re.sub(r'\s*<manifest:file-entry manifest:full-path="Thumbnails/[^>]*/>', "", manifest)
-    entries = "".join(f'\n <manifest:file-entry manifest:full-path="{p}" manifest:media-type="image/svg+xml"/>'
+    entries = "".join(f'\n <manifest:file-entry manifest:full-path="{p}" manifest:media-type="{mime(p)}"/>'
                       for p in sorted(pictures))
     manifest = manifest.replace("</manifest:manifest>", entries.lstrip("\n") + "\n</manifest:manifest>")
 
