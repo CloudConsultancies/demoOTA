@@ -341,7 +341,7 @@ agent used about 470 million tokens; most of them are cached context, re-read
 on every turn, and only about 3 million are text the model wrote. A Pro plan
 has usage limits that reset every few hours and weekly, not a token quota,
 so there is no percentage to quote. The conclusion: the whole project ran on
-a single Pro plan, so for one person working with this AI workflow, it is
-enough. The AWS spend over the
+a single Pro plan and never hit its usage limit, so for one person working
+with this AI workflow, it is enough. The AWS spend over the
 three weeks of development was about €10. Everything shown today is in the
 demoOTA repository. Questions.
