@@ -5,7 +5,8 @@ name: Rollback
 # group or one device. Run by hand on main. All logic is in make targets
 # (scripts/rollout.sh); role demo-ota-fleet (main only). The workflow
 # waits until every device has a result and writes each device's from and
-# to version and result into the summary.
+# to version and result into the summary, then the whole fleet's status
+# (make fleet-status, read-only role demo-ota-plan).
 on:
   workflow_dispatch:
     inputs:
@@ -61,3 +62,23 @@ jobs:
       - name: Job summary
         if: always() && steps.create.outcome == 'success'
         run: make fleet-rollback-summary >> "$GITHUB_STEP_SUMMARY"
+
+  # The whole fleet after the rollback, also when it failed: read-only, role
+  # demo-ota-plan (demo-ota-fleet reads no shadows)
+  status:
+    name: Fleet status
+    needs: [rollback]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Fleet status
+        run: make fleet-status >> "$GITHUB_STEP_SUMMARY"

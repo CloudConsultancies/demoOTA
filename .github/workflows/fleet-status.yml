@@ -1,0 +1,36 @@
+name: Fleet status
+
+# Every device's groups, version, colour, active slot, last job and result,
+# and when it last reported, as a table in the summary (#77,
+# docs/fleet-status.md). Read-only: role demo-ota-plan, any branch. All
+# logic is in make fleet-status (scripts/fleet-status.sh).
+on:
+  workflow_dispatch:
+    inputs:
+      stale_minutes:
+        description: "A device that hasn't reported for more than this many minutes is shown as stale"
+        required: true
+        type: string
+        default: "30"
+
+permissions: {}
+
+jobs:
+  status:
+    name: Fleet status
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      FLEET_STALE_MINUTES: ${{ inputs.stale_minutes }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Fleet status
+        run: make fleet-status >> "$GITHUB_STEP_SUMMARY"

@@ -251,6 +251,16 @@ fleet-rollback-wait: ## Wait for job ROLLBACK_JOB_ID; cancel it after ROLLOUT_WA
 fleet-rollback-summary: ## Print job ROLLBACK_JOB_ID and each device's result, from and to version as Markdown
 	@ROLLOUT_JOB_ID="$$ROLLBACK_JOB_ID" scripts/rollout.sh summary
 
+# --- Fleet status (CI: Fleet status workflow; docs/fleet-status.md) ---------
+# Read-only. CI: role demo-ota-plan; locally the profile in AWS_PROFILE,
+# else the bootstrap profile.
+FLEET_STALE_MINUTES ?= 30
+export FLEET_STALE_MINUTES
+
+.PHONY: fleet-status
+fleet-status: ## Print every device's groups, version, colour, slot, last job and result, last report as Markdown (stale: FLEET_STALE_MINUTES)
+	@$(if $(GITHUB_ACTIONS),,AWS_PROFILE=$(or $(AWS_PROFILE),$(BOOTSTRAP_PROFILE))) scripts/fleet-status.sh
+
 # The pre-provisioning hook with a fake IoT client: no AWS
 .PHONY: fleet-hook-test
 fleet-hook-test: ## Unit tests of the pre-provisioning hook (allow-list, roles, revoking older certificates)

@@ -73,6 +73,8 @@ the same table as a rollout's, with one line per device:
 |---|---|---|---|---|
 | `demo-ota-100000004dafefeb` | SUCCEEDED | `…blue` | `…green` | rolled back to slot A (…green), which passed the health check: … |
 
+A last job adds the whole fleet's status ([fleet-status.md](fleet-status.md)).
+
 ## Make targets
 
 The workflow only calls these. A human can run them too, with AWS

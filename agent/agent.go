@@ -19,6 +19,10 @@ const (
 	backoffMax = 15 * time.Minute
 	// How often the status file is refreshed while connected
 	statusEvery = 30 * time.Second
+	// How often the agent re-writes its shadow while connected (#77): the
+	// shadow's timestamps then tell a device that is online from one that
+	// stopped reporting (make fleet-status marks it stale after 30 min)
+	shadowEvery = 10 * time.Minute
 	// How long one request to AWS IoT may take
 	requestTimeout = 30 * time.Second
 	// How often the agent looks whether the clock is synchronized
@@ -346,6 +350,9 @@ func (a *Agent) connect(ctx context.Context, conf FleetConf, id *Identity) error
 		}
 		a.status.Connected = conn.IsConnected()
 		a.report()
+		if a.Now().Sub(j.shadowAt) >= shadowEvery {
+			j.shadow(ctx, dev, nil)
+		}
 		woken, err := a.Wait(ctx, statusEvery, wake)
 		if err != nil {
 			return err
