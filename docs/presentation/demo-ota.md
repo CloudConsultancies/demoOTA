@@ -328,6 +328,7 @@ work, so we would not use them.
 - Plan: **Claude Pro** (individual)
 - IDE: **Grok Builder** (formerly Cursor), with the Claude Code extension
 - From the idea to **R1.0.0** in about **three weeks**
+- About **470 million tokens**, 98% of the output by Opus 5.5
 - AWS costs during the three weeks of development: about **€10**
 
 Notes: The AI agent in every step of this project was Claude Code, running
@@ -335,6 +336,12 @@ in the Grok Builder IDE, formerly Cursor. Most of the work was done with the
 model Claude Opus 5.5. From the first commit on 25 November 2026 to release
 R1.0.0 took about three weeks: design, image, fleet backend, GitHub
 workflows, documentation and this presentation. The agent ran on an
-individual Claude Pro plan, about €15 per month. The AWS spend over the
+individual Claude Pro plan, about €15 per month. Over the three weeks the
+agent used about 470 million tokens; most of them are cached context, re-read
+on every turn, and only about 3 million are text the model wrote. A Pro plan
+has usage limits that reset every few hours and weekly, not a token quota,
+so there is no percentage to quote. The conclusion: the whole project ran on
+a single Pro plan, so for one person working with this AI workflow, it is
+enough. The AWS spend over the
 three weeks of development was about €10. Everything shown today is in the
 demoOTA repository. Questions.
