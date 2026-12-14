@@ -249,6 +249,8 @@ learned.
 
 ### An AI agent in every step
 
+- Designs: the architecture and concepts, with proposals for the technologies
+  (options, trade-offs, a recommendation)
 - Drafts issues, and checks them against the code before work starts
 - Implements: Yocto recipes, Go agent, Terraform, GitHub workflows
 - Writes the documentation and the draw.io diagrams
@@ -256,8 +258,11 @@ learned.
 - People take every decision, merge every change and apply the infrastructure
 
 Notes: The agent works like an engineer under the project manager, through
-issues and pull requests. Design work too: options, trade-offs and
-recommendations, for example for the fleet backend. The person decides and the
+issues and pull requests. It starts with the design: it drafted the
+architecture and the concepts (A/B updates, automatic rollback, provisioning
+by claim) and proposed the technologies with their options and trade-offs,
+for example Yocto and RAUC for the image, or AWS IoT Core Jobs over hawkBit
+for the fleet backend. The person decides and the
 decision is recorded in the issue.
 
 ### Way of working: the AI workflow
