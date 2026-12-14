@@ -3,8 +3,8 @@
 
 Usage: presentation.py [--stamp TEXT] <slides.md> <template.otp> <out.odp> [<out.pdf>]
 
---stamp puts TEXT in the footer of every slide, on the right before the
-page number (the template's date field, set to fixed text): the release
+--stamp puts TEXT in the footer of every slide, bottom left (the
+template's footer field): the release
 tag in a release, the build stamp of the commit when built locally.
 
 With <out.pdf>, the .odp is also exported as PDF by LibreOffice, run
@@ -260,17 +260,17 @@ def export_pdf(odp, pdf):
 
 
 def stamp_footer(content, stamp):
-    """Show stamp in the date field of the masters' footer, on every slide."""
+    """Show stamp in the footer field of the masters (bottom left), on every slide."""
     global STAMP
-    STAMP = ' presentation:use-date-time-name="dtd1"'
+    STAMP = ' presentation:use-footer-name="ftr1"'
     for dp in ("dp1", "dp3"):
-        content, n = re.subn(rf'(<style:style style:name="{dp}" style:family="drawing-page">.*?)'
-                             r'presentation:display-date-time="false"', r'\1presentation:display-date-time="true"',
-                             content, count=1, flags=re.S)
+        content, n = re.subn(rf'(<style:style style:name="{dp}" style:family="drawing-page">'
+                             r'<style:drawing-page-properties[^>]*?)presentation:display-footer="false"',
+                             r'\1presentation:display-footer="true"', content, count=1)
         if not n:
-            sys.exit(f"template: page style {dp} has no date field setting")
-    decl = ('<presentation:date-time-decl presentation:name="dtd1" presentation:source="fixed">'
-            f'{html.escape(stamp, quote=False)}</presentation:date-time-decl>')
+            sys.exit(f"template: page style {dp} has no footer setting")
+    decl = ('<presentation:footer-decl presentation:name="ftr1">'
+            f'{html.escape(stamp, quote=False)}</presentation:footer-decl>')
     return content.replace("<office:presentation>", "<office:presentation>" + decl, 1)
 
 
