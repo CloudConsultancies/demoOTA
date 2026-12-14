@@ -88,7 +88,8 @@ connection, downloads the bundle over HTTPS, installs it and reports back.
 
 - **Yocto** (`meta-raspberrypi`) + **RAUC**: the industry-standard embedded Linux stack
 - **kas** sets up the Yocto build: layers and their pinned revisions in one file
-- Partitions: boot | rootfs A | rootfs B (read-only) | data (persistent)
+- Partitions: boot | rootfs A | rootfs B | data
+  - rootfs A and B read-only; data kept across updates and rollbacks
 - An update goes into the inactive slot, then an atomic switch
 - **One image for the whole fleet**: nothing device-specific inside
 - The same image boots from the SD card or a USB drive
