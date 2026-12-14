@@ -638,15 +638,19 @@ aws-identity: ## Show the AWS identity of the current credentials
 
 # --- Presentation ------------------------------------------------------------
 # The source is the Markdown and the template; the .odp and the PDF are made
-# from them (git-ignored build/; a release attaches the PDF).
+# from them (git-ignored build/; a release attaches the PDF). The footer
+# shows PRESENTATION_STAMP: the build stamp of HEAD (scripts/build-stamp.sh),
+# plus "-dirty" when docs/presentation has uncommitted changes; the release
+# shows its tag instead (scripts/release.sh presentation-pdf).
 
 PRESENTATION_SRC := docs/presentation/demo-ota.md docs/presentation/template.otp
 PRESENTATION_OUT := build/presentation
+PRESENTATION_STAMP ?= $(shell scripts/build-stamp.sh $$(git rev-parse HEAD) main)$(if $(shell git status --porcelain -- docs/presentation),-dirty)
 
 .PHONY: presentation
 presentation: ## Build the presentation (.odp) from its Markdown and the Impress template, in build/presentation/
-	scripts/presentation.py $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp
+	scripts/presentation.py --stamp '$(PRESENTATION_STAMP)' $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp
 
 .PHONY: presentation-pdf
 presentation-pdf: ## The presentation as .odp and PDF in build/presentation/ (needs LibreOffice)
-	scripts/presentation.py $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp $(PRESENTATION_OUT)/demo-ota.pdf
+	scripts/presentation.py --stamp '$(PRESENTATION_STAMP)' $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp $(PRESENTATION_OUT)/demo-ota.pdf

@@ -238,7 +238,8 @@ cmd_presentation_pdf() {
   tag=$(tag_name)
   mkdir -p "$DIR/files"
   pdf="$DIR/files/demo-ota-presentation_$tag.pdf"
-  "$REPO_ROOT/scripts/presentation.py" "$REPO_ROOT/docs/presentation/demo-ota.md" \
+  # The footer shows the release tag (make presentation: the build stamp)
+  "$REPO_ROOT/scripts/presentation.py" --stamp "$tag" "$REPO_ROOT/docs/presentation/demo-ota.md" \
     "$REPO_ROOT/docs/presentation/template.otp" "$DIR/presentation/demo-ota.odp" "$pdf"
   [[ -s $pdf ]] || die "no PDF written"
   echo "Wrote $pdf"

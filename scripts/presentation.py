@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Build the presentation (.odp) from its Markdown and the Impress template.
 
-Usage: presentation.py <slides.md> <template.otp> <out.odp> [<out.pdf>]
+Usage: presentation.py [--stamp TEXT] <slides.md> <template.otp> <out.odp> [<out.pdf>]
+
+--stamp puts TEXT in the footer of every slide, on the right before the
+page number (the template's date field, set to fixed text): the release
+tag in a release, the build stamp of the commit when built locally.
 
 With <out.pdf>, the .odp is also exported as PDF by LibreOffice, run
 headless (`soffice`, or `libreoffice` as the snap names it).
@@ -32,6 +36,7 @@ import zipfile
 BODY_X, BODY_Y, BODY_W, BODY_H = 2.0, 3.9, 24.0, 9.7
 IMG_TOP, IMG_BOTTOM = 3.7, 14.2          # leave the page number free
 SPLIT_TEXT_W, SPLIT_GAP = 10.0, 0.6      # bullets left, diagram right
+STAMP = ""                               # set by stamp_footer: the pages' footer field
 
 EXTRA_STYLES = (
     '<style:style style:name="T1" style:family="text">'
@@ -187,20 +192,20 @@ def notes(n, style, lines):
 
 def page(n, s, pictures):
     if s.level == 1:
-        return (f'<draw:page draw:name="page{n}" draw:style-name="dp1" draw:master-page-name="Front_20_page"'
+        return (f'<draw:page draw:name="page{n}" draw:style-name="dp1" draw:master-page-name="Front_20_page"{STAMP}'
                 ' presentation:presentation-page-layout-name="AL1T0">'
                 + frame("pr1", "title", 2, 3.2, 22, 6.2, paragraphs([s.title]))
                 + frame("pr2", "subtitle", 2, 10.3, 22, 2.4, paragraphs(s.lines), "P1")
                 + notes(n, "pr3", s.notes) + "</draw:page>")
     if s.level == 2:
-        return (f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="Section"'
+        return (f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="Section"{STAMP}'
                 ' presentation:presentation-page-layout-name="AL1T0">'
                 + frame("pr4", "title", 3, 3.2, 21, 5.8, paragraphs([s.title]))
                 + frame("pr5", "subtitle", 3, 9.9, 21, 2.4, paragraphs(s.lines), "P1")
                 + notes(n, "pr6", s.notes) + "</draw:page>")
     if s.lines:
         sys.exit(f"{s.title}: text on a general slide must be bullets")
-    parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"'
+    parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"{STAMP}'
              ' presentation:presentation-page-layout-name="AL2T1">',
              frame("pr7", "title", 2, 0.9, 24, 2.3, paragraphs([s.title]))]
     # Bullets beside a diagram get SPLIT_TEXT_W; beside pictures of a set
@@ -254,10 +259,27 @@ def export_pdf(odp, pdf):
     print(f"{pdf}: exported by {os.path.basename(soffice)}")
 
 
-def main(md_path, template, out, pdf=None):
+def stamp_footer(content, stamp):
+    """Show stamp in the date field of the masters' footer, on every slide."""
+    global STAMP
+    STAMP = ' presentation:use-date-time-name="dtd1"'
+    for dp in ("dp1", "dp3"):
+        content, n = re.subn(rf'(<style:style style:name="{dp}" style:family="drawing-page">.*?)'
+                             r'presentation:display-date-time="false"', r'\1presentation:display-date-time="true"',
+                             content, count=1, flags=re.S)
+        if not n:
+            sys.exit(f"template: page style {dp} has no date field setting")
+    decl = ('<presentation:date-time-decl presentation:name="dtd1" presentation:source="fixed">'
+            f'{html.escape(stamp, quote=False)}</presentation:date-time-decl>')
+    return content.replace("<office:presentation>", "<office:presentation>" + decl, 1)
+
+
+def main(md_path, template, out, pdf=None, stamp=None):
     slides = parse(md_path)
     tpl = zipfile.ZipFile(template)
     content = tpl.read("content.xml").decode("utf-8")
+    if stamp:
+        content = stamp_footer(content, stamp)
     pictures = {}
     pages = "".join(page(n, s, pictures) for n, s in enumerate(slides, 1))
     content = content.replace("</office:automatic-styles>", EXTRA_STYLES + "</office:automatic-styles>", 1)
@@ -297,6 +319,9 @@ def main(md_path, template, out, pdf=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (4, 5):
+    args, stamp = sys.argv[1:], None
+    if args[:1] == ["--stamp"] and len(args) > 1:
+        stamp, args = args[1], args[2:]
+    if len(args) not in (3, 4):
         sys.exit(__doc__)
-    main(*sys.argv[1:])
+    main(*args, stamp=stamp)

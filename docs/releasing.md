@@ -88,7 +88,7 @@ gave it (`demo-ota-rpi4-<what>_<stamp>.<ext>`, see
 | CVE summary `<variant>-cve-summary_<stamp>.md`, green and blue | the build | yes |
 | Build-info files `<variant>-build-info_<stamp>.json`, green and blue | the build | no: S3 only |
 | README as PDF `demo-ota-README_R<x.y.z>.pdf` | rendered from the released commit (pandoc, headless Chrome) | yes |
-| Presentation as PDF `demo-ota-presentation_R<x.y.z>.pdf` | built from the released commit's [docs/presentation](presentation/demo-ota.md) (Markdown and Impress template, LibreOffice) | yes |
+| Presentation as PDF `demo-ota-presentation_R<x.y.z>.pdf` | built from the released commit's [docs/presentation](presentation/demo-ota.md) (Markdown and Impress template, LibreOffice); the tag in every slide's footer | yes |
 | Manifest `demo-ota-release-manifest_R<x.y.z>.json`: version, released commit, the build (commit, stamp, whether it was built for this release), the S3 location, the retention, the workflow run, and every file with its SHA-256 | the release job | yes |
 
 The red bundles are not part of a release. They exist only for the
