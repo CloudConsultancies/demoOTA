@@ -28,7 +28,7 @@ minutes, 25 slides.
 
 # demoOTA
 
-Over-the-air updates for a Raspberry Pi 4 fleet · December 2026
+Over-the-air updates for a Raspberry Pi 4 fleet
 
 Notes: Today: how a fleet of embedded Linux devices is updated safely, the way it
 is done in production, shown on real Raspberry Pis on the desk. We look at the

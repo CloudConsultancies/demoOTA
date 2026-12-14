@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build the presentation (.odp) from its Markdown and the Impress template.
 
-Usage: presentation.py [--stamp TEXT] <slides.md> <template.otp> <out.odp> [<out.pdf>]
+Usage: presentation.py [--stamp TEXT] [--date TEXT] <slides.md> <template.otp> <out.odp> [<out.pdf>]
 
 --stamp puts TEXT in the footer of every slide, bottom left (the
-template's footer field): the release
-tag in a release, the build stamp of the commit when built locally.
+template's footer field): the release tag in a release, the build stamp
+of the commit when built locally. --date puts TEXT in the footer, bottom
+right before the page number (the template's date field, as fixed text):
+the month of the commit, e.g. "December 2026".
 
 With <out.pdf>, the .odp is also exported as PDF by LibreOffice, run
 headless (`soffice`, or `libreoffice` as the snap names it).
@@ -36,7 +38,7 @@ import zipfile
 BODY_X, BODY_Y, BODY_W, BODY_H = 2.0, 3.9, 24.0, 9.7
 IMG_TOP, IMG_BOTTOM = 3.7, 14.2          # leave the page number free
 SPLIT_TEXT_W, SPLIT_GAP = 10.0, 0.6      # bullets left, diagram right
-STAMP = ""                               # set by stamp_footer: the pages' footer field
+STAMP = ""                               # set by footer_field: the pages' footer fields
 
 EXTRA_STYLES = (
     '<style:style style:name="T1" style:family="text">'
@@ -259,27 +261,32 @@ def export_pdf(odp, pdf):
     print(f"{pdf}: exported by {os.path.basename(soffice)}")
 
 
-def stamp_footer(content, stamp):
-    """Show stamp in the footer field of the masters (bottom left), on every slide."""
+def footer_field(content, field, text):
+    """Show text in a footer field of the masters, on every slide: field
+    "footer" (bottom left) or "date-time" (bottom right)."""
     global STAMP
-    STAMP = ' presentation:use-footer-name="ftr1"'
+    name = {"footer": "ftr1", "date-time": "dtd1"}[field]
+    STAMP += f' presentation:use-{field}-name="{name}"'
     for dp in ("dp1", "dp3"):
         content, n = re.subn(rf'(<style:style style:name="{dp}" style:family="drawing-page">'
-                             r'<style:drawing-page-properties[^>]*?)presentation:display-footer="false"',
-                             r'\1presentation:display-footer="true"', content, count=1)
+                             rf'<style:drawing-page-properties[^>]*?)presentation:display-{field}="false"',
+                             rf'\1presentation:display-{field}="true"', content, count=1)
         if not n:
-            sys.exit(f"template: page style {dp} has no footer setting")
-    decl = ('<presentation:footer-decl presentation:name="ftr1">'
-            f'{html.escape(stamp, quote=False)}</presentation:footer-decl>')
+            sys.exit(f"template: page style {dp} has no {field} setting")
+    source = ' presentation:source="fixed"' if field == "date-time" else ""
+    decl = (f'<presentation:{field}-decl presentation:name="{name}"{source}>'
+            f'{html.escape(text, quote=False)}</presentation:{field}-decl>')
     return content.replace("<office:presentation>", "<office:presentation>" + decl, 1)
 
 
-def main(md_path, template, out, pdf=None, stamp=None):
+def main(md_path, template, out, pdf=None, stamp=None, date=None):
     slides = parse(md_path)
     tpl = zipfile.ZipFile(template)
     content = tpl.read("content.xml").decode("utf-8")
     if stamp:
-        content = stamp_footer(content, stamp)
+        content = footer_field(content, "footer", stamp)
+    if date:
+        content = footer_field(content, "date-time", date)
     pictures = {}
     pages = "".join(page(n, s, pictures) for n, s in enumerate(slides, 1))
     content = content.replace("</office:automatic-styles>", EXTRA_STYLES + "</office:automatic-styles>", 1)
@@ -319,9 +326,9 @@ def main(md_path, template, out, pdf=None, stamp=None):
 
 
 if __name__ == "__main__":
-    args, stamp = sys.argv[1:], None
-    if args[:1] == ["--stamp"] and len(args) > 1:
-        stamp, args = args[1], args[2:]
+    args, opts = sys.argv[1:], {}
+    while args[:1] in (["--stamp"], ["--date"]) and len(args) > 1:
+        opts[args[0][2:]], args = args[1], args[2:]
     if len(args) not in (3, 4):
         sys.exit(__doc__)
-    main(*args, stamp=stamp)
+    main(*args, **opts)
