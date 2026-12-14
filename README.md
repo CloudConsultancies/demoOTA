@@ -313,3 +313,14 @@ The project's mandate (purpose, measurable objectives, scope, milestones,
 budget, roles and the project manager's authority) is set out in the
 [project charter](docs/project-charter.md), aligned with the PMBOK Guide,
 8th edition.
+
+The project presentation (LibreOffice Impress, about 30 minutes) explains the
+goal, the architecture, the OTA scenarios and the AI-assisted way of working.
+Its source is [docs/presentation/demo-ota.md](docs/presentation/demo-ota.md)
+with the Impress template next to it. Every GitHub release has it attached as
+PDF ([docs/releasing.md](docs/releasing.md#release-artefacts)); `make
+presentation-pdf` builds the `.odp` and the PDF locally. The footer of every
+slide shows where a copy comes from: the release tag (`R<x.y.z>`), or for a
+local build the commit's build stamp (`2026-12-14_1610Z_ba6f54d`, with
+`-dirty` if `docs/presentation` has uncommitted changes) bottom left, and
+on the title slide the month of the commit, bottom right.
