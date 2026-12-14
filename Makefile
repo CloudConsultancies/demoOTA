@@ -21,12 +21,18 @@ help: ## List the targets
 bootstrap-local: ## First apply only: use local state until the bucket exists
 	printf 'terraform {\n  backend "local" {}\n}\n' > $(BOOTSTRAP_DIR)/backend_override.tf
 
+# Every init here (bootstrap-init, infra-init, tf-check) uses
+# -lockfile=readonly: a provider that does not match the committed
+# .terraform.lock.hcl fails instead of being downloaded and locked
+# silently (#108, HCSEC-2026-64). To change a provider version, run
+# terraform init -upgrade in the stack by hand and commit the lock file
+# in its own pull request.
 .PHONY: bootstrap-init
 bootstrap-init: ## terraform init of the bootstrap (S3 backend, or local with the override)
 	@if [ -f $(BOOTSTRAP_DIR)/backend_override.tf ]; then \
-	  $(BOOTSTRAP_TF) init; \
+	  $(BOOTSTRAP_TF) init -lockfile=readonly; \
 	else \
-	  $(BOOTSTRAP_TF) init -backend-config="bucket=$(TFSTATE_BUCKET)"; \
+	  $(BOOTSTRAP_TF) init -lockfile=readonly -backend-config="bucket=$(TFSTATE_BUCKET)"; \
 	fi
 
 # The plan is saved (tfplan, git-ignored) and bootstrap-apply applies
@@ -110,7 +116,7 @@ COST_SUMMARY       = $(INFRA_DIR)/cost-summary.md
 
 .PHONY: infra-init
 infra-init: ## terraform init of STACK (storage, build, fleet; default: storage) with the S3 backend
-	$(INFRA_TF) init -input=false -backend-config="bucket=$(AWS_TFSTATE_BUCKET)"
+	$(INFRA_TF) init -input=false -lockfile=readonly -backend-config="bucket=$(AWS_TFSTATE_BUCKET)"
 
 # Saves the plan (tfplan, git-ignored) and a Markdown summary of it
 # (plan-summary.md, git-ignored) for the pull request comment.
@@ -598,7 +604,7 @@ tf-check: ## terraform fmt and validate of every stack (offline)
 	terraform fmt -check -recursive infra
 	@set -e; for dir in $(TF_STACKS); do \
 	  echo "validate $$dir"; \
-	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir init -backend=false -input=false >/dev/null; \
+	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir init -backend=false -input=false -lockfile=readonly >/dev/null; \
 	  TF_DATA_DIR=.terraform-check terraform -chdir=$$dir validate; \
 	done
 
