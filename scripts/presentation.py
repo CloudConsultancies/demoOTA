@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Build the presentation (.odp) from its Markdown and the Impress template.
 
-Usage: presentation.py <slides.md> <template.otp> <out.odp>
+Usage: presentation.py <slides.md> <template.otp> <out.odp> [<out.pdf>]
+
+With <out.pdf>, the .odp is also exported as PDF by LibreOffice, run
+headless (`soffice`, or `libreoffice` as the snap names it).
 
 The Markdown format is described at the top of docs/presentation/demo-ota.md:
 `#` title slide, `##` section slide, `###` general slide, `- ` bullets (two
-spaces indent a sub-point), `![alt](path.svg)` a diagram, `Notes:` speaker
-notes. **bold** and `code` are kept; HTML comments are skipped.
+spaces indent a sub-point), `![alt](path.svg)` a diagram (shown as large
+as fits), `![alt](path.svg){width=3cm}` a picture of that width, `Notes:`
+speaker notes. **bold** and `code` are kept; HTML comments are skipped.
 
 The template's three master pages (Front page, Section, General) and its
 presentation styles are used as they are; only the slides are replaced.
@@ -17,7 +21,10 @@ reproducible: fixed zip timestamps and a fixed file order.
 import html
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 
 # Positions in cm on the template's 28 x 15.75 cm page, as on its sample slides.
@@ -45,7 +52,7 @@ class Slide:
         self.title = title
         self.lines = []             # subtitle lines (levels 1 and 2)
         self.bullets = []           # (depth, text)
-        self.image = None           # (alt, path)
+        self.image = None           # (alt, path, width in cm or None)
         self.notes = []
 
 
@@ -68,11 +75,12 @@ def parse(md_path):
         if in_notes:
             cur.notes.append(raw.strip())
             continue
-        m = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", raw.strip())
+        m = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)(?:\{width=([\d.]+)cm\})?$", raw.strip())
         if m:
             if cur.image:
-                sys.exit(f"{cur.title}: one diagram per slide")
-            cur.image = (m.group(1), os.path.join(os.path.dirname(md_path), m.group(2)))
+                sys.exit(f"{cur.title}: one picture per slide")
+            width = float(m.group(3)) if m.group(3) else None
+            cur.image = (m.group(1), os.path.join(os.path.dirname(md_path), m.group(2)), width)
             continue
         m = re.match(r"^( *)- (.+)$", raw)
         if m:
@@ -181,16 +189,30 @@ def page(n, s, pictures):
     parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"'
              ' presentation:presentation-page-layout-name="AL2T1">',
              frame("pr7", "title", 2, 0.9, 24, 2.3, paragraphs([s.title]))]
+    width = s.image[2] if s.image else None
+    # Bullets beside a diagram get SPLIT_TEXT_W; beside a picture of a set
+    # width (a logo), all the width the picture leaves
+    if not s.image:
+        text_w = BODY_W
+    elif width:
+        text_w = BODY_W - width - 2 * SPLIT_GAP
+    else:
+        text_w = SPLIT_TEXT_W
     img_x, img_w = BODY_X, BODY_W
     if s.bullets:
-        text_w = SPLIT_TEXT_W if s.image else BODY_W
         parts.append(frame("pr8", "outline", BODY_X, BODY_Y, text_w, BODY_H, bullet_list(s.bullets)))
-        img_x, img_w = BODY_X + SPLIT_TEXT_W + SPLIT_GAP, BODY_W - SPLIT_TEXT_W - SPLIT_GAP
+        img_x, img_w = BODY_X + text_w + SPLIT_GAP, BODY_W - text_w - SPLIT_GAP
     if s.image:
-        alt, path = s.image
+        alt, path, width = s.image
         name = "Pictures/" + os.path.basename(path)
         pictures[name] = path
-        x, y, w, h = fit(path, img_x, IMG_TOP, img_w, IMG_BOTTOM - IMG_TOP)
+        if width:   # a picture of a set width, centred in its column
+            iw, ih = svg_size(path)
+            img_x, img_w = img_x + (img_w - width) / 2, width
+            x, y, w, h = fit(path, img_x, BODY_Y, img_w, min(BODY_H, width * ih / iw))
+            y = BODY_Y + (BODY_H - h) / 2
+        else:
+            x, y, w, h = fit(path, img_x, IMG_TOP, img_w, IMG_BOTTOM - IMG_TOP)
         parts.append(f'<draw:frame draw:style-name="gr2" draw:layer="layout" svg:width="{w:.3f}cm"'
                      f' svg:height="{h:.3f}cm" svg:x="{x:.3f}cm" svg:y="{y:.3f}cm">'
                      f'<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed"'
@@ -200,7 +222,23 @@ def page(n, s, pictures):
     return "".join(parts)
 
 
-def main(md_path, template, out):
+def export_pdf(odp, pdf):
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        sys.exit("LibreOffice not found (soffice or libreoffice): install it")
+    # The snap cannot write to /tmp: convert into the PDF's own directory
+    outdir = os.path.dirname(os.path.abspath(pdf))
+    with tempfile.TemporaryDirectory(dir=outdir) as tmp:
+        subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir", tmp,
+                        os.path.abspath(odp)], check=True, stdout=subprocess.DEVNULL)
+        made = os.path.join(tmp, os.path.splitext(os.path.basename(odp))[0] + ".pdf")
+        if not os.path.getsize(made):
+            sys.exit("LibreOffice wrote no PDF")
+        os.replace(made, pdf)
+    print(f"{pdf}: exported by {os.path.basename(soffice)}")
+
+
+def main(md_path, template, out, pdf=None):
     slides = parse(md_path)
     tpl = zipfile.ZipFile(template)
     content = tpl.read("content.xml").decode("utf-8")
@@ -228,6 +266,7 @@ def main(md_path, template, out):
     for name, path in sorted(pictures.items()):
         files[name] = open(path, "rb").read()
 
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     tmp = out + ".tmp"
     with zipfile.ZipFile(tmp, "w") as z:
         for i, (name, data) in enumerate(files.items()):
@@ -236,10 +275,12 @@ def main(md_path, template, out):
             zi.external_attr = (0o40755 << 16 | 0x10) if name.endswith("/") else 0o644 << 16
             z.writestr(zi, data)
     os.replace(tmp, out)
-    print(f"{out}: {len(slides)} slides, {len(pictures)} diagrams")
+    print(f"{out}: {len(slides)} slides, {len(pictures)} pictures")
+    if pdf:
+        export_pdf(out, pdf)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
     main(*sys.argv[1:])

@@ -8,14 +8,17 @@ Format:
 - `###` general slide: bullets go on the slide
 - `Notes:` speaker notes for the slide above (not shown on the slide)
 - Two-space indent: a sub-point. **bold** and `code` are kept.
+- `![alt](picture.svg){width=4cm}`: a picture of that width (a logo),
+  next to the bullets.
 - Diagrams are the existing draw.io files in docs/; the slides reuse them,
   so each diagram has one source. A slide with a diagram shows it on the
   right, its bullets on the left (or the diagram alone).
 
-Edit this file, then run `make presentation-pdf` to rebuild demo-ota.odp
-from it and the template (template.otp), and demo-ota.pdf from the .odp
-(needs LibreOffice; `make presentation` builds only the .odp). Commit all
-three. Changes made only in the .odp are lost at the next rebuild.
+Only this file and the template (template.otp) are in the repository.
+`make presentation` builds build/presentation/demo-ota.odp from them,
+`make presentation-pdf` also the PDF (needs LibreOffice). Every release
+attaches the PDF (docs/releasing.md). Changes made only in the .odp are lost
+at the next build.
 
 Audience: engineers, device makers and project managers. Length: about 30
 minutes, 25 slides.
@@ -82,13 +85,15 @@ connection, downloads the bundle over HTTPS, installs it and reports back.
 ### The device image
 
 - **Yocto** (`meta-raspberrypi`) + **RAUC**: the industry-standard embedded Linux stack
+- **kas** sets up the Yocto build: layers and their pinned revisions in one file
 - Partitions: boot | rootfs A | rootfs B (read-only) | data (persistent)
 - An update goes into the inactive slot, then an atomic switch
 - **One image for the whole fleet**: nothing device-specific inside
 - The same image boots from the SD card or a USB drive
 
-Notes: Yocto gives full control of the image. RAUC installs signed bundles into
-A/B slots. The data partition keeps the Wi-Fi, the device identity and logs
+Notes: Yocto gives full control of the image. kas checks out the layers at
+the revisions pinned in its lock file, so every build is reproducible. RAUC
+installs signed bundles into A/B slots. The data partition keeps the Wi-Fi, the device identity and logs
 across every update and rollback. Since the image holds nothing per device, one
 SD card image serves every Pi.
 
@@ -109,7 +114,7 @@ own.
 ### Fleet backend: AWS IoT Core Jobs
 
 - A rollout is an IoT job for a thing group (canary, regular)
-- A small device agent in Go: runs `rauc install`, reports after the health check
+- A small device agent in Go: has **RAUC** install the bundle, reports after the health check
 - Per-device status in the device shadow
 - Identity by **provisioning by claim**: the device makes its own key at first
   boot, the key never leaves it, and an allow-list of serial numbers
@@ -117,7 +122,7 @@ own.
 
 Notes: We chose IoT Core Jobs over Eclipse hawkBit. hawkBit has a web UI and a
 ready RAUC client, but it is a server that would have to run for every demo.
-The price is our own agent and a fleet status in workflow summaries instead of
+The price is our own agent and a fleet status in GitHub workflow summaries instead of
 a UI. In production the shared claim certificate would be replaced by a secure
 element or a factory-installed certificate.
 
@@ -144,7 +149,7 @@ points: boot, app start, and later at run time.
 
 ![Update](../update.drawio.svg)
 
-- The Rollout workflow creates a job; the Pi downloads and verifies the bundle
+- The Rollout GitHub workflow creates a job; the Pi downloads and verifies the bundle
 - RAUC installs it into the other slot; the Pi reboots
 - Health check passes: the slot is marked good, the app shows **blue**
 
@@ -157,7 +162,7 @@ works.
 
 ![Automatic rollback](../automatic-rollback.drawio.svg)
 
-- **Manual**: the Rollback workflow switches a group or one device back to the
+- **Manual**: the Rollback GitHub workflow switches a group or one device back to the
   other slot
 - **Automatic**: red-boot, red-app-init, red-app-run all fall back to the image
   they ran before
@@ -238,7 +243,7 @@ learned.
 ### An AI agent in every step
 
 - Drafts issues, and checks them against the code before work starts
-- Implements: Yocto recipes, Go agent, Terraform, workflows
+- Implements: Yocto recipes, Go agent, Terraform, GitHub workflows
 - Writes the documentation and the draw.io diagrams
 - Reviews pull requests for defects
 - People take every decision, merge every change and apply the infrastructure
@@ -248,7 +253,7 @@ issues and pull requests. Design work too: options, trade-offs and
 recommendations, for example for the fleet backend. The person decides and the
 decision is recorded in the issue.
 
-### Written workflows
+### Way of working: the AI workflow
 
 - `.claude/CLAUDE.md`: principles, architecture constraints, access rules
 - Project skills in `.claude/skills/`:
@@ -303,13 +308,19 @@ refuses to check out one branch in two folders. The editor's built-in agent
 worktrees pick their own branch names and clean up regardless of uncommitted
 work, so we would not use them.
 
-### Status, roadmap and links
+### How this project was built
 
-- **Done:** foundation, image build, device update, fleet backend
-- **Next:** the scenarios and fleet scenarios as runbooks, with evidence
-- **R1.0.0** marks the end of the roadmap
+![Claude](claude-logo.svg){width=4cm}
+
+- AI agent: **Claude Code**, Anthropic's coding agent
+- Model: mostly **Claude Opus 5.5**
+- IDE: **Grok Builder** (formerly Cursor), with the Claude Code extension
+- From the idea to **R1.0.0** in about **three weeks**
 - Repository: `CloudConsultancies/demoOTA` (README, project charter)
 
-Notes: Releases are `R0.y.z` until the roadmap is done; `R1.0.0` marks its end.
-Everything shown today is in the repository: the README for the architecture
-and scenarios, the charter for objectives, scope and roles. Questions.
+Notes: The AI agent in every step of this project was Claude Code, running
+in the Grok Builder IDE, formerly Cursor. Most of the work was done with the
+model Claude Opus 5.5. From the first commit on 25 November 2026 to release
+R1.0.0 took about three weeks: design, image, fleet backend, GitHub
+workflows, documentation and this presentation. Everything shown today is in
+the repository. Questions.

@@ -394,6 +394,10 @@ release-collect: ## Download the release artefacts of the build and check them a
 release-readme-pdf: ## README.md as PDF (pandoc, headless Chrome)
 	scripts/release.sh readme-pdf
 
+.PHONY: release-presentation-pdf
+release-presentation-pdf: ## The presentation as PDF for the release (LibreOffice)
+	scripts/release.sh presentation-pdf
+
 .PHONY: release-manifest
 release-manifest: ## Write the release manifest and the GitHub release notes
 	scripts/release.sh manifest
@@ -633,14 +637,16 @@ aws-identity: ## Show the AWS identity of the current credentials
 	aws sts get-caller-identity
 
 # --- Presentation ------------------------------------------------------------
+# The source is the Markdown and the template; the .odp and the PDF are made
+# from them (git-ignored build/; a release attaches the PDF).
 
-PRESENTATION_DIR := docs/presentation
+PRESENTATION_SRC := docs/presentation/demo-ota.md docs/presentation/template.otp
+PRESENTATION_OUT := build/presentation
 
 .PHONY: presentation
-presentation: ## Build the presentation (.odp) from its Markdown and the Impress template
-	scripts/presentation.py $(PRESENTATION_DIR)/demo-ota.md $(PRESENTATION_DIR)/template.otp $(PRESENTATION_DIR)/demo-ota.odp
+presentation: ## Build the presentation (.odp) from its Markdown and the Impress template, in build/presentation/
+	scripts/presentation.py $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp
 
 .PHONY: presentation-pdf
-presentation-pdf: presentation ## The presentation as PDF (needs LibreOffice: soffice, or libreoffice from the snap)
-	@soffice=$$(command -v soffice || command -v libreoffice) || { echo "LibreOffice not found: install it"; exit 1; }; \
-	$$soffice --headless --convert-to pdf --outdir $(PRESENTATION_DIR) $(PRESENTATION_DIR)/demo-ota.odp
+presentation-pdf: ## The presentation as .odp and PDF in build/presentation/ (needs LibreOffice)
+	scripts/presentation.py $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp $(PRESENTATION_OUT)/demo-ota.pdf
