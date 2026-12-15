@@ -316,11 +316,15 @@ budget, roles and the project manager's authority) is set out in the
 
 The project presentation (LibreOffice Impress, about 30 minutes) explains the
 goal, the architecture, the OTA scenarios and the AI-assisted way of working.
-Its source is [docs/presentation/demo-ota.md](docs/presentation/demo-ota.md)
-with the Impress template next to it. Every GitHub release has it attached as
-PDF ([docs/releasing.md](docs/releasing.md#release-artefacts)); `make
-presentation-pdf` builds the `.odp` and the PDF locally. The footer of every
-slide shows where a copy comes from: the release tag (`R<x.y.z>`), or for a
-local build the commit's build stamp (`2026-12-14_1610Z_ba6f54d`, with
-`-dirty` if `docs/presentation` has uncommitted changes) bottom left, and
-on the title slide the month of the commit, bottom right.
+Its source is [docs/presentation/demo-ota.md](docs/presentation/demo-ota.md).
+Every Impress template next to it, `template-<n>.otp`, makes a variant
+with the same content: 0 without branding, 1 with the Cloud Consultancies
+brand (a new variant needs only a new template). Every GitHub release has
+each variant attached as PDF, `demo-ota-presentation_<n>_R<x.y.z>.pdf`
+([docs/releasing.md](docs/releasing.md#release-artefacts)); `make
+presentation-pdf` builds the `.odp` and PDF files locally in
+`build/presentation/`. The title slide shows where a copy comes from: the
+release tag (`R<x.y.z>`), or for a local build the commit's build stamp
+(`2026-12-14_0801Z_82e44bf`, with `-dirty` if `docs/presentation` has
+uncommitted changes) bottom left, and the date of the commit
+(`December 14, 2026`, UTC) bottom right.
