@@ -1,6 +1,9 @@
 <!--
-Slide content for the demoOTA presentation (#42). This file is the source;
-the LibreOffice Impress file (.odp) is made from it with the project template.
+Slide content for the demoOTA presentation (#42, #114). This file is the
+source; a LibreOffice Impress file (.odp) is made from it with every
+template next to it, template-<n>.otp: one variant each, the same content
+(0 without branding, 1 Cloud Consultancies). The template's title slide
+shows the build stamp or release tag and the date of the commit.
 
 Format:
 - `#`   title slide (one)
@@ -16,11 +19,11 @@ Format:
   so each diagram has one source. A slide with a diagram shows it on the
   right, its bullets on the left (or the diagram alone).
 
-Only this file and the template (template.otp) are in the repository.
-`make presentation` builds build/presentation/demo-ota.odp from them,
-`make presentation-pdf` also the PDF (needs LibreOffice). Every release
-attaches the PDF (docs/releasing.md). Changes made only in the .odp are lost
-at the next build.
+Only this file and the templates (template-<n>.otp) are in the repository.
+`make presentation` builds build/presentation/demo-ota-presentation_<n>.odp
+from them, `make presentation-pdf` also the PDFs (needs LibreOffice and
+pdftotext). Every release attaches the PDFs (docs/releasing.md). Changes
+made only in an .odp are lost at the next build.
 
 Audience: engineers, device makers and project managers. Length: about 30
 minutes, 25 slides.

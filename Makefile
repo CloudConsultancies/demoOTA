@@ -395,7 +395,7 @@ release-readme-pdf: ## README.md as PDF (pandoc, headless Chrome)
 	scripts/release.sh readme-pdf
 
 .PHONY: release-presentation-pdf
-release-presentation-pdf: ## The presentation as PDF for the release (LibreOffice)
+release-presentation-pdf: ## The presentation variants as PDF for the release (LibreOffice, pdftotext)
 	scripts/release.sh presentation-pdf
 
 .PHONY: release-manifest
@@ -637,23 +637,26 @@ aws-identity: ## Show the AWS identity of the current credentials
 	aws sts get-caller-identity
 
 # --- Presentation ------------------------------------------------------------
-# The source is the Markdown and the template; the .odp and the PDF are made
-# from them (git-ignored build/; a release attaches the PDF). The footer
-# shows PRESENTATION_STAMP bottom left: the build stamp of HEAD
-# (scripts/build-stamp.sh), plus "-dirty" when docs/presentation has
-# uncommitted changes; the release shows its tag instead (scripts/release.sh
-# presentation-pdf). Title slide, bottom right: PRESENTATION_DATE, the month
-# of HEAD.
+# The source is the Markdown; every docs/presentation/template-<n>.otp is a
+# variant (0 no branding, 1 Cloud Consultancies) with the same content. The
+# .odp and PDF files are made in build/presentation/ (git-ignored; a release
+# attaches the PDFs). The templates' title slide shows PRESENTATION_STAMP,
+# the build stamp of HEAD (scripts/build-stamp.sh) plus "-dirty" when
+# docs/presentation has uncommitted changes (a release shows its tag:
+# scripts/release.sh presentation-pdf), and PRESENTATION_DATE, by default
+# the commit date of HEAD in UTC, e.g. "December 15, 2026" (set in
+# scripts/presentation.py).
 
-PRESENTATION_SRC := docs/presentation/demo-ota.md docs/presentation/template.otp
+PRESENTATION_MD := docs/presentation/demo-ota.md
 PRESENTATION_OUT := build/presentation
 PRESENTATION_STAMP ?= $(shell scripts/build-stamp.sh $$(git rev-parse HEAD) main)$(if $(shell git status --porcelain -- docs/presentation),-dirty)
-PRESENTATION_DATE ?= $(shell LC_ALL=C git show -s --format=%cd --date=format:'%B %Y' HEAD)
+PRESENTATION_DATE ?=
+PRESENTATION_ARGS = --stamp '$(PRESENTATION_STAMP)' $(if $(PRESENTATION_DATE),--date '$(PRESENTATION_DATE)')
 
 .PHONY: presentation
-presentation: ## Build the presentation (.odp) from its Markdown and the Impress template, in build/presentation/
-	scripts/presentation.py --stamp '$(PRESENTATION_STAMP)' --date '$(PRESENTATION_DATE)' $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp
+presentation: ## Build the presentation variants (.odp) from the Markdown and the Impress templates, in build/presentation/
+	scripts/presentation.py $(PRESENTATION_ARGS) $(PRESENTATION_MD) $(PRESENTATION_OUT)
 
 .PHONY: presentation-pdf
-presentation-pdf: ## The presentation as .odp and PDF in build/presentation/ (needs LibreOffice)
-	scripts/presentation.py --stamp '$(PRESENTATION_STAMP)' --date '$(PRESENTATION_DATE)' $(PRESENTATION_SRC) $(PRESENTATION_OUT)/demo-ota.odp $(PRESENTATION_OUT)/demo-ota.pdf
+presentation-pdf: ## The presentation variants as .odp and PDF in build/presentation/ (needs LibreOffice, pdftotext)
+	scripts/presentation.py $(PRESENTATION_ARGS) --pdf $(PRESENTATION_OUT) $(PRESENTATION_MD) $(PRESENTATION_OUT)
