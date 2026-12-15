@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Build the presentation (.odp) from its Markdown and the Impress template.
+"""Build the presentation variants (.odp, and PDF) from the Markdown.
 
-Usage: presentation.py [--stamp TEXT] [--date TEXT] <slides.md> <template.otp> <out.odp> [<out.pdf>]
+Usage: presentation.py --stamp TEXT [--date TEXT] [--suffix TEXT] [--pdf DIR] <slides.md> <odp-dir>
 
---stamp puts TEXT in the footer of every slide, bottom left (the
-template's footer field): the release tag in a release, the build stamp
-of the commit when built locally. --date puts TEXT in the footer of the
-title slide, bottom right (the template's date field, as fixed text): the
-month of the commit, e.g. "December 2026".
+Every Impress template next to the Markdown, template-<n>.otp, is a
+variant: 0 has no branding, 1 the Cloud Consultancies brand; a new variant
+needs only a new template. The content is the same in all of them. Variant
+<n> is written to <odp-dir>/demo-ota-presentation_<n><suffix>.odp; with
+--pdf it is also exported to DIR/demo-ota-presentation_<n><suffix>.pdf by
+LibreOffice, run headless (`soffice`, or `libreoffice` as the snap names it).
 
-With <out.pdf>, the .odp is also exported as PDF by LibreOffice, run
-headless (`soffice`, or `libreoffice` as the snap names it).
+--stamp puts TEXT in the template's footer field: the release tag in a
+release, the build stamp of the commit when built locally. --date puts TEXT
+in its date field, as fixed text; by default the committer date of HEAD in
+UTC, e.g. "December 15, 2026". The template decides which slides show the
+two fields (today: the title slide). Each PDF's first page is checked for
+both (pdftotext, poppler-utils).
 
 The Markdown format is described at the top of docs/presentation/demo-ota.md:
 `#` title slide, `##` section slide, `###` general slide, `- ` bullets (two
@@ -25,6 +30,8 @@ Standard library only, so it runs anywhere make does. The output is
 reproducible: fixed zip timestamps and a fixed file order.
 """
 
+import datetime
+import glob
 import html
 import os
 import re
@@ -38,7 +45,9 @@ import zipfile
 BODY_X, BODY_Y, BODY_W, BODY_H = 2.0, 3.9, 24.0, 9.7
 IMG_TOP, IMG_BOTTOM = 3.7, 14.2          # leave the page number free
 SPLIT_TEXT_W, SPLIT_GAP = 10.0, 0.6      # bullets left, diagram right
-FIELDS = {"dp1": "", "dp3": ""}         # footer fields per page style (title; others), by footer_field
+# Every slide uses the template's footer and date fields; the template's
+# page styles decide on which slides they show
+FIELDS = ' presentation:use-footer-name="ftr1" presentation:use-date-time-name="dtd1"'
 
 EXTRA_STYLES = (
     '<style:style style:name="T1" style:family="text">'
@@ -194,20 +203,20 @@ def notes(n, style, lines):
 
 def page(n, s, pictures):
     if s.level == 1:
-        return (f'<draw:page draw:name="page{n}" draw:style-name="dp1" draw:master-page-name="Front_20_page"{FIELDS["dp1"]}'
+        return (f'<draw:page draw:name="page{n}" draw:style-name="dp1" draw:master-page-name="Front_20_page"{FIELDS}'
                 ' presentation:presentation-page-layout-name="AL1T0">'
                 + frame("pr1", "title", 2, 3.2, 22, 6.2, paragraphs([s.title]))
                 + frame("pr2", "subtitle", 2, 10.3, 22, 2.4, paragraphs(s.lines), "P1")
                 + notes(n, "pr3", s.notes) + "</draw:page>")
     if s.level == 2:
-        return (f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="Section"{FIELDS["dp3"]}'
+        return (f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="Section"{FIELDS}'
                 ' presentation:presentation-page-layout-name="AL1T0">'
                 + frame("pr4", "title", 3, 3.2, 21, 5.8, paragraphs([s.title]))
                 + frame("pr5", "subtitle", 3, 9.9, 21, 2.4, paragraphs(s.lines), "P1")
                 + notes(n, "pr6", s.notes) + "</draw:page>")
     if s.lines:
         sys.exit(f"{s.title}: text on a general slide must be bullets")
-    parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"{FIELDS["dp3"]}'
+    parts = [f'<draw:page draw:name="page{n}" draw:style-name="dp3" draw:master-page-name="General"{FIELDS}'
              ' presentation:presentation-page-layout-name="AL2T1">',
              frame("pr7", "title", 2, 0.9, 24, 2.3, paragraphs([s.title]))]
     # Bullets beside a diagram get SPLIT_TEXT_W; beside pictures of a set
@@ -261,32 +270,45 @@ def export_pdf(odp, pdf):
     print(f"{pdf}: exported by {os.path.basename(soffice)}")
 
 
-def footer_field(content, field, text, styles=("dp1", "dp3")):
-    """Show text in a footer field of the masters, on the slides of the
-    page styles: dp1 the title slide, dp3 all others. Field "footer"
-    (bottom left) or "date-time" (bottom right)."""
-    name = {"footer": "ftr1", "date-time": "dtd1"}[field]
-    for dp in styles:
-        FIELDS[dp] += f' presentation:use-{field}-name="{name}"'
-        content, n = re.subn(rf'(<style:style style:name="{dp}" style:family="drawing-page">'
-                             rf'<style:drawing-page-properties[^>]*?)presentation:display-{field}="false"',
-                             rf'\1presentation:display-{field}="true"', content, count=1)
-        if not n:
-            sys.exit(f"template: page style {dp} has no {field} setting")
-    source = ' presentation:source="fixed"' if field == "date-time" else ""
-    decl = (f'<presentation:{field}-decl presentation:name="{name}"{source}>'
-            f'{html.escape(text, quote=False)}</presentation:{field}-decl>')
-    return content.replace("<office:presentation>", "<office:presentation>" + decl, 1)
+def fields(content, stamp, date):
+    """Set the template's footer field to the stamp and its date field to
+    the date, as fixed text (the template has the date of the export)."""
+    content, n = re.subn(r"<presentation:(footer|date-time)-decl\b[^>]*?(?:/>|>[^<]*</presentation:\1-decl>)",
+                         "", content)
+    if n != 2:
+        sys.exit("template: expected one footer and one date field declaration")
+    decls = ('<presentation:footer-decl presentation:name="ftr1">'
+             f'{html.escape(stamp, quote=False)}</presentation:footer-decl>'
+             '<presentation:date-time-decl presentation:name="dtd1" presentation:source="fixed">'
+             f'{html.escape(date, quote=False)}</presentation:date-time-decl>')
+    return content.replace("<office:presentation>", "<office:presentation>" + decls, 1)
 
 
-def main(md_path, template, out, pdf=None, stamp=None, date=None):
-    slides = parse(md_path)
+def commit_date(md_path):
+    """The committer date of HEAD in UTC, e.g. "December 15, 2026"."""
+    out = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(md_path)), "log", "-1", "--format=%ct"],
+                         check=True, capture_output=True, text=True).stdout
+    d = datetime.datetime.fromtimestamp(int(out), datetime.timezone.utc)
+    return f"{d:%B} {d.day}, {d.year}"     # %B in English: Python starts in the C locale
+
+
+def check_pdf(pdf, stamp, date):
+    """The PDF's first page (the title slide) shows the stamp and the date."""
+    if not shutil.which("pdftotext"):
+        sys.exit("pdftotext not found: install poppler-utils")
+    text = subprocess.run(["pdftotext", "-f", "1", "-l", "1", pdf, "-"],
+                          check=True, capture_output=True, text=True).stdout
+    text = " ".join(text.split())
+    for want in (stamp, date):
+        if want not in text:
+            sys.exit(f"{pdf}: the title slide does not show '{want}'")
+    if "Version 1.0" in text:
+        sys.exit(f"{pdf}: the title slide still shows the template's 'Version 1.0'")
+
+
+def build(slides, template, out, stamp, date):
     tpl = zipfile.ZipFile(template)
-    content = tpl.read("content.xml").decode("utf-8")
-    if stamp:
-        content = footer_field(content, "footer", stamp)
-    if date:
-        content = footer_field(content, "date-time", date, ("dp1",))
+    content = fields(tpl.read("content.xml").decode("utf-8"), stamp, date)
     pictures = {}
     pages = "".join(page(n, s, pictures) for n, s in enumerate(slides, 1))
     content = content.replace("</office:automatic-styles>", EXTRA_STYLES + "</office:automatic-styles>", 1)
@@ -321,14 +343,40 @@ def main(md_path, template, out, pdf=None, stamp=None, date=None):
             z.writestr(zi, data)
     os.replace(tmp, out)
     print(f"{out}: {len(slides)} slides, {len(pictures)} pictures")
+
+
+def variants(md_path):
+    """{n: path} of the templates template-<n>.otp next to the Markdown."""
+    found = {}
+    for path in glob.glob(os.path.join(os.path.dirname(os.path.abspath(md_path)), "template*.otp")):
+        m = re.fullmatch(r"template-(\d+)\.otp", os.path.basename(path))
+        if not m:
+            sys.exit(f"{path}: name a template template-<n>.otp")
+        found[int(m.group(1))] = path
+    if not found:
+        sys.exit(f"no template-<n>.otp next to {md_path}")
+    return dict(sorted(found.items()))
+
+
+def main(md_path, odp_dir, stamp, date=None, suffix="", pdf=None):
+    slides = parse(md_path)
+    date = date or commit_date(md_path)
     if pdf:
-        export_pdf(out, pdf)
+        os.makedirs(pdf, exist_ok=True)
+    for n, template in variants(md_path).items():
+        name = f"demo-ota-presentation_{n}{suffix}"
+        odp = os.path.join(odp_dir, name + ".odp")
+        build(slides, template, odp, stamp, date)
+        if pdf:
+            out = os.path.join(pdf, name + ".pdf")
+            export_pdf(odp, out)
+            check_pdf(out, stamp, date)
 
 
 if __name__ == "__main__":
     args, opts = sys.argv[1:], {}
-    while args[:1] in (["--stamp"], ["--date"]) and len(args) > 1:
+    while args[:1] in (["--stamp"], ["--date"], ["--suffix"], ["--pdf"]) and len(args) > 1:
         opts[args[0][2:]], args = args[1], args[2:]
-    if len(args) not in (3, 4):
+    if len(args) != 2 or not opts.get("stamp"):
         sys.exit(__doc__)
     main(*args, **opts)
