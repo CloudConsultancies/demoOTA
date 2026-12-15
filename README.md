@@ -282,17 +282,65 @@ The Pis are the only always-on devices.
 | 4. Scenarios | regular update, manual rollback, automatic rollback |
 | 5. Fleet scenarios | staged rollout, aborted rollout, second Pi (optional: QEMU virtual devices), audit log, incident record on aborted rollout |
 
-## Repository layout (planned)
+## Repository layout
 
 ```
-infra/       Terraform: AWS bootstrap, build host, fleet backend
-yocto/       Yocto layers, machine/distro config, image recipes (green, blue, red-app-init, red-app-run, red-boot)
-app/         demo web application (Go)
-agent/       device agent (Go): provisioning by claim, IoT update jobs
-fleet/       device provisioning, rollout and rollback helpers
-scenarios/   one directory per demo scenario: runbook + script
-scripts/     helpers called by the Makefile
+infra/              Terraform: bootstrap (applied by hand), storage, build host, fleet backend
+yocto/              Yocto layers, machine/distro config, image recipes (green, blue, red-app-init, red-app-run, red-boot)
+app/                demo web application (Go)
+agent/              device agent (Go): provisioning by claim, IoT update jobs
+fleet/              the fleet's allow-list (devices.txt) and the claim certificate's CSR
+scripts/            helpers called by the Makefile
+docs/               documentation, draw.io diagrams and the presentation
+.github/workflows/  GitHub workflows: build, release, rollout, rollback, fleet status, infra
+.claude/            the AI agent's rules (CLAUDE.md) and project skills
 ```
+
+The OTA scenarios have no folder of their own: they are run with the
+Rollout and Rollback GitHub workflows ([OTA scenarios](#ota-scenarios),
+[docs/rollout.md](docs/rollout.md), [docs/rollback.md](docs/rollback.md)).
+
+## Setting up from scratch
+
+From an empty AWS account and a new GitHub repository to a Pi running
+the demo. A person runs the `make` targets locally, with the AWS CLI
+profile of the account and `gh`; after that, GitHub workflows do the
+rest through OIDC. Each step links to its details.
+
+1. **AWS bootstrap**, once, by hand: the Terraform state bucket, the GitHub
+   OIDC provider, the CI roles, the permissions boundary and the cost cap.
+   `make bootstrap-local`, `bootstrap-init`, `bootstrap-plan`,
+   `bootstrap-validate`, `bootstrap-apply`, then `bootstrap-migrate`
+   ([infra/bootstrap](infra/bootstrap/README.md#apply)).
+2. **GitHub repository variables** for the roles and the state bucket:
+   `make bootstrap-github-vars`.
+3. **Rulesets** (repository admin): "Protect main" (changes only through
+   pull requests, review threads resolved, the `branch-name` check
+   required, no force push, no deletion), set in the repository settings;
+   "Protect release tags" with `make release-tag-ruleset`
+   ([docs/releasing.md](docs/releasing.md#one-time-setup)).
+4. **Bundle signing**: `make pki-init`, move the CA key offline, then
+   `make pki-github-secrets` creates the `release` environment (`main`
+   only) with the signing key ([docs/signing.md](docs/signing.md#set-up-once)).
+5. **Device secrets**: `make wifi-github-secrets` for the fleet's Wi-Fi
+   ([docs/wifi.md](docs/wifi.md)); `make fleet-claim-init` and
+   `make fleet-claim-github-secret` for the provisioning claim
+   ([infra/fleet](infra/fleet/README.md#what-you-run-once)).
+6. **Cost estimates on pull requests**: `make infracost-github-secret`
+   ([infra/storage](infra/storage/README.md#cost-estimate-on-pull-requests-infracost)).
+7. **Cloud stacks**: merging to `main` runs the Infra workflow, which
+   applies storage, build and fleet with `demo-ota-apply`. Then store
+   their outputs: `make storage-github-vars` and `make fleet-github-vars`.
+8. **First build**: the Build workflow on `main` makes the five images,
+   signs the bundles and writes the Wi-Fi and the claim into green's SD
+   card image ([infra/build](infra/build/README.md#builds)).
+9. **Pis**: flash green's card ([docs/wifi.md](docs/wifi.md#flashing)),
+   add each Pi's serial number to `fleet/devices.txt` and merge
+   ([docs/provisioning.md](docs/provisioning.md#adding-a-new-pi)). The
+   Pi provisions itself and joins the fleet.
+
+Then run the [OTA scenarios](#ota-scenarios) with the Rollout and
+Rollback GitHub workflows.
 
 ## Related repositories
 
