@@ -147,7 +147,7 @@ produce. The architecture is in [README, Architecture](../README.md#architecture
 | Demo web app and device agent (Go) | `app/`, `agent/` |
 | Cloud infrastructure in Terraform: bootstrap, storage, build, fleet | [infra/](../infra/) |
 | CI workflows: build, rollout, rollback, fleet status | `.github/workflows/`, #75, #76, #77 |
-| Scenario runbooks and scripts, one per OTA scenario | `scenarios/` (phases 4 and 5) |
+| OTA scenarios, run with the Rollout and Rollback GitHub workflows (phases 4 and 5) | [README, OTA scenarios](../README.md#ota-scenarios), [docs/rollout.md](rollout.md), [docs/rollback.md](rollback.md) |
 | Documentation with diagrams | [README.md](../README.md), [docs/](.) |
 | Evidence records: release records, rollout audit logs, per-device results, incident issues | S3 records bucket, GitHub releases and issues |
 | Project presentation | #42 |

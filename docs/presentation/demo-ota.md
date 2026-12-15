@@ -26,7 +26,7 @@ pdftotext). Every release attaches the PDFs (docs/releasing.md). Changes
 made only in an .odp are lost at the next build.
 
 Audience: engineers, device makers and project managers. Length: about 30
-minutes, 25 slides.
+minutes, 28 slides.
 -->
 
 # demoOTA
@@ -130,6 +130,50 @@ ready RAUC client, but it is a server that would have to run for every demo.
 The price is our own agent and a fleet status in GitHub workflow summaries instead of
 a UI. In production the shared claim certificate would be replaced by a secure
 element or a factory-installed certificate.
+
+## Setting it up
+
+From an empty AWS account to a Pi in the fleet
+
+Notes: Before the first build, a person sets up AWS and GitHub once. After
+that, GitHub workflows do everything. The README's "Setting up from
+scratch" lists every step in order.
+
+### Bootstrap: AWS
+
+- Applied once, by a person, with `make bootstrap-*`: CI never runs it
+- Terraform state in S3, the GitHub OIDC provider
+- One role per CI job (plan, apply, build, release, fleet), each trusting only this repository
+- A permissions boundary: no role a stack creates gets more than the apply role
+- The monthly cost cap: at the cap, CI is frozen
+- Then CI applies the other stacks (storage, build, fleet) from `main`
+
+Notes: The bootstrap is the only part with broad rights, so a person applies
+it from their machine, after IAM Access Analyzer has checked the planned
+policies (`make bootstrap-validate`). It is also the only place where the
+CI roles' permissions are defined, so the scope stays reviewable in one
+file. Only the plan role works on every branch and is read-only; the roles
+that change anything accept only `main`. From then on the Infra GitHub
+workflow plans every pull request and applies on `main`.
+
+### Bootstrap: GitHub
+
+- Repository variables: role ARNs, bucket names, IoT endpoint, written by `make *-github-vars`
+- Secrets, stored by `make` targets on stdin; none is in the repository:
+  - the bundle signing key, in the `release` environment (`main` only)
+  - the fleet's Wi-Fi and the provisioning claim key, for the SD card image
+- Rulesets: **Protect main** (pull requests only, the branch-name check) and
+  **Protect release tags**
+- Then: the first build, flash green, add the Pi's serial number to the allow-list
+
+Notes: Variables hold nothing secret; GitHub workflows cannot write them
+with their own token, so a person stores them once from the Terraform
+outputs. The secrets go to GitHub on stdin, so they never appear on a command line or in a log.
+The signing key is limited to the `release` environment, which only `main`
+may use, so a branch can never sign a bundle. The rulesets make `main`
+change only through reviewed pull requests, and keep a release tag from being
+moved or deleted. A new Pi is added by a pull request to the allow-list; it
+then provisions itself.
 
 ## OTA scenarios
 
