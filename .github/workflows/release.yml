@@ -109,10 +109,10 @@ jobs:
         env:
           RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
         run: make signing-key-absent
-      - name: Install pandoc and LibreOffice Impress
+      - name: Install pandoc, LibreOffice Impress and pdftotext
         run: >-
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends
-          pandoc libreoffice-impress fonts-liberation
+          pandoc libreoffice-impress fonts-liberation poppler-utils
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}

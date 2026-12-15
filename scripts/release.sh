@@ -9,8 +9,9 @@
 #   collect          download the build's release artefacts, check each
 #                    against its build-info file (role demo-ota-release)
 #   readme-pdf       README.md as PDF (pandoc + headless Chrome)
-#   presentation-pdf the presentation as PDF, made from its Markdown and
-#                    template (scripts/presentation.py + LibreOffice)
+#   presentation-pdf the presentation variants as PDF, made from the
+#                    Markdown and the templates (scripts/presentation.py +
+#                    LibreOffice)
 #   manifest         the release manifest and the GitHub release notes
 #   upload           everything to release/R<x.y.z>/, new objects only,
 #                    each locked in governance mode (role demo-ota-release)
@@ -234,18 +235,14 @@ cmd_readme_pdf() {
 
 # --- presentation-pdf ----------------------------------------------------------
 cmd_presentation_pdf() {
-  local tag pdf
+  local tag
   tag=$(tag_name)
-  mkdir -p "$DIR/files"
-  pdf="$DIR/files/demo-ota-presentation_$tag.pdf"
-  # The footer shows the release tag (make presentation: the build stamp)
-  # and, on the title slide, the month of the released commit
-  "$REPO_ROOT/scripts/presentation.py" --stamp "$tag" \
-    --date "$(LC_ALL=C git -C "$REPO_ROOT" show -s --format=%cd --date=format:'%B %Y' HEAD)" \
-    "$REPO_ROOT/docs/presentation/demo-ota.md" \
-    "$REPO_ROOT/docs/presentation/template.otp" "$DIR/presentation/demo-ota.odp" "$pdf"
-  [[ -s $pdf ]] || die "no PDF written"
-  echo "Wrote $pdf"
+  # One PDF per template, demo-ota-presentation_<n>_R<x.y.z>.pdf. The title
+  # slide shows the release tag (make presentation: the build stamp) and the
+  # date of the released commit; the script checks both in every PDF
+  "$REPO_ROOT/scripts/presentation.py" --stamp "$tag" --suffix "_$tag" --pdf "$DIR/files" \
+    "$REPO_ROOT/docs/presentation/demo-ota.md" "$DIR/presentation"
+  compgen -G "$DIR/files/demo-ota-presentation_*_$tag.pdf" >/dev/null || die "no PDF written"
 }
 
 # --- manifest ------------------------------------------------------------------
@@ -286,14 +283,14 @@ cmd_manifest() {
               source: ("s3://" + $bucket + "/builds/" + $stamp + "/")},
       location: ("s3://" + $bucket + "/" + $prefix),
       retention: {days: $days, object_lock: "GOVERNANCE", retain_until: $until},
-      presentation: ("demo-ota-presentation_" + $tag + ".pdf"),
+      presentations: [$files[].file | select(startswith("demo-ota-presentation_"))],
       released_at: $at, workflow_run: $run, files: $files}' >"$manifest"
   cat "$manifest"
   # The GitHub release's notes; GitHub appends its generated changelog
   jq -r '"Release **\(.release)** of commit \(.commit).\n",
     "- Image build: \(.build.stamp) (commit \(.build.commit)\(if .build.built_for_this_release then ", built for this release" else "" end))",
     "- Artefacts: `\(.location)`, locked until \(.retention.retain_until) (\(.retention.days) days, Object Lock in governance mode)",
-    "- Presentation: `\(.presentation)`",
+    "- Presentation, one PDF per variant (docs/presentation): \(.presentations | map("`\(.)`") | join(", "))",
     "- The SD card image and the signed bundle are in S3 only: the card has the fleet'"'"'s Wi-Fi and the provisioning claim in its data partition.\n",
     "| File | SHA-256 | Here |", "|---|---|---|",
     (.files[] | "| `\(.file)` | `\(.sha256)` | \(if .on_github_release then "yes" else "S3 only" end) |"),
