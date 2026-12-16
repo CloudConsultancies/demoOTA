@@ -4,6 +4,8 @@
 # 8ee9327): A/B slot selection with boot counting. When that layer is
 # bumped, compare its file with this one; make image-check fails until
 # UPSTREAM_BOOT_CMD in scripts/image-check.py names its new checksum.
+# meta-rauc-community is under the MIT license (its COPYING.MIT), as is
+# demoOTA (LICENSE).
 #
 # Changed for booting from the SD card slot or a USB drive (#47): the
 # script uses only the disk U-Boot loaded it from, ${devtype} ${devnum}

@@ -389,6 +389,7 @@ work, so we would not use them.
 - From the idea to **R1.0.0** in about **three weeks**
 - About **470 million tokens**, 98% of the output by Opus 5.5
 - AWS costs during the three weeks of development: about **€10**
+- Open source: **MIT license**, github.com/CloudConsultancies/demoOTA
 
 Notes: The AI agent in every step of this project was Claude Code, running
 in the Grok Builder IDE, formerly Cursor. Most of the work was done with the
@@ -403,4 +404,5 @@ so there is no percentage to quote. The conclusion: the whole project ran on
 a single Pro plan and never hit its usage limit, so for one person working
 with this AI workflow, it is enough. The AWS spend over the
 three weeks of development was about €10. Everything shown today is in the
-demoOTA repository. Questions.
+demoOTA repository, open source under the MIT license: anyone may reuse it,
+as long as they keep the notice that names where it comes from. Questions.

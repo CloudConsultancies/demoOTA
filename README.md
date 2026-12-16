@@ -376,3 +376,19 @@ release tag (`R<x.y.z>`), or for a local build the commit's build stamp
 (`2026-12-14_0801Z_82e44bf`, with `-dirty` if `docs/presentation` has
 uncommitted changes) bottom left, and the date of the commit
 (`December 14, 2026`, UTC) bottom right.
+
+## License
+
+demoOTA is open source under the [MIT license](LICENSE): anyone may use,
+copy, change and redistribute it, as long as copies keep the copyright
+and license notice, which names where it comes from.
+
+Third-party parts keep their own licenses: the vendored Go modules in
+`agent/vendor/` (each with its LICENSE file) and the Yocto layers that kas
+fetches at build time (`yocto/kas/`). `boot.cmd.in` in
+`yocto/meta-demo-ota/recipes-bsp/rpi-u-boot-scr/` is based on
+meta-rauc-community's, also MIT.
+
+The MIT license covers the code and documentation. Names and logos (the
+Cloud Consultancies brand in `docs/presentation/template-1.otp`, the
+Claude logo) belong to their owners and are not licensed.
