@@ -128,17 +128,36 @@ To change a branch (for example to the next LTS), edit `branch:` in
 ### Kernel
 
 The kernel is `linux-raspberrypi` of meta-raspberrypi, on the **6.12 line**
-(Raspberry Pi's `rpi-6.12.y` branch; 6.12.93 at the current pin), set in
-one place: `PREFERRED_VERSION_linux-raspberrypi = "6.12.%"` in
+(Raspberry Pi's `rpi-6.12.y` branch), set in one place:
+`PREFERRED_VERSION_linux-raspberrypi = "6.12.%"` in
 [`demo-ota.conf`](meta-demo-ota/conf/distro/demo-ota.conf) (#58).
 meta-raspberrypi's scarthgap default is 6.6 (6.6.63, from December 2024),
 and `rpi-6.6.y` is no longer maintained, so most kernel CVEs stay open on
-it ([Kernel CVEs](#kernel-cves)). The exact version and commit come from the
-layer's recipe (`linux-raspberrypi_6.12.bb`); we don't pin a kernel commit
-of our own.
+it ([Kernel CVEs](#kernel-cves)).
 
-- **Newer 6.12 release:** bump the meta-raspberrypi pin
-  ([Bumping the pins](#bumping-the-pins)); the kernel moves with it.
+**Kernel pin of our own: 6.12.95** (#120). The layer's recipe
+(`linux-raspberrypi_6.12.bb`) is still at 6.12.93 on scarthgap's head,
+without the fixes for three CVEs in CISA's Known Exploited Vulnerabilities
+catalogue that the [SBOM re-scan](../docs/releasing.md#re-scan-of-released-sboms) found
+(CVE-2026-53266 and CVE-2026-52910, fixed in 6.12.94; CVE-2026-53362, fixed
+in 6.12.95). So
+[`linux-raspberrypi_6.12.bbappend`](meta-demo-ota/recipes-kernel/linux/linux-raspberrypi_6.12.bbappend)
+sets `SRCREV_machine` to an `rpi-6.12.y` commit at 6.12.95 and
+`LINUX_VERSION` to match. That is the same change the layer makes when it
+bumps the kernel. Everything else (branch, yocto-kernel-cache, kernel config)
+still comes from the layer's recipe. We chose 6.12.95, the smallest step
+that fixes all three, rather than the branch head (6.12.122 on 2026-12-14),
+to keep the change small to test. `make image-check` checks that the pin is
+in effect and that the layer's recipe is still older. Once a pin bump
+brings 6.12.95 or later, the check fails: delete the bbappend.
+
+- **Newer 6.12 release:** while our pin is there, set `SRCREV_machine` to
+  an `rpi-6.12.y` commit and `LINUX_VERSION` to the `VERSION.PATCHLEVEL.SUBLEVEL`
+  of its `Makefile`. Without it, bump the meta-raspberrypi pin
+  ([Bumping the pins](#bumping-the-pins)), and the kernel moves with it.
+  Either way: `make kernel-cve-status`, `make image-check`, a branch build
+  and the test on the Pi below. Within the 6.12 line this is a RAUC update,
+  with no reflash.
 - **Another kernel line:** change `PREFERRED_VERSION_linux-raspberrypi` to a
   line the layer has a recipe for
   (`recipes-kernel/linux/linux-raspberrypi_<line>.bb`).
