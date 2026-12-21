@@ -14,7 +14,8 @@ Format:
 - `![alt](picture.svg){width=4cm}`: a picture (SVG or PNG) of that width,
   next to the bullets; several are stacked (a logo, screenshots).
 - app-green.png and app-blue.png are screenshots of the web app on the
-  Pis of the fleet (2026-12-14).
+  Pis of the fleet (2026-12-14), app-red.png on red-app-run before it
+  fails (2026-12-21).
 - Diagrams are the existing draw.io files in docs/; the slides reuse them,
   so each diagram has one source. A slide with a diagram shows it on the
   right, its bullets on the left (or the diagram alone).
@@ -185,6 +186,7 @@ Notes: The scenarios are the success criteria of objective O1.
 
 ![The web app on green](app-green.png){width=7cm}
 ![The web app on blue](app-blue.png){width=7cm}
+![The web app on red-app-run](app-red.png){width=7cm}
 
 - **green**: default image, flashed once
 - **blue**: a regular, working update
@@ -195,8 +197,9 @@ Notes: The scenarios are the success criteria of objective O1.
 Notes: Every build makes all five, so any scenario can be shown from one build.
 The web app's page takes the image's colour, so the audience sees at a glance
 which image is running: on the right green, then blue after the update, in
-the other slot (B). The three reds break the device at three different
-points: boot, app start, and later at run time.
+the other slot (B); below, red-app-run shortly after boot, before it fails.
+The three reds break the device at three different points: boot, app
+start, and later at run time.
 
 ### Regular update
 
