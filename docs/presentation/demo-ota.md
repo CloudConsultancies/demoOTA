@@ -26,7 +26,7 @@ pdftotext). Every release attaches the PDFs (docs/releasing.md). Changes
 made only in an .odp are lost at the next build.
 
 Audience: engineers, device makers and project managers. Length: about 30
-minutes, 28 slides.
+minutes, 29 slides.
 -->
 
 # demoOTA
@@ -260,6 +260,28 @@ is shown in the demo, for example a device refusing a bundle we did not sign.
 What the demo leaves to production: a secure element, secure boot and an
 encrypted data partition.
 
+### Vulnerabilities: at build time and after the release
+
+- Every build: SBOM (SPDX) and CVE report (Yocto `cve-check`), kept with
+  the release
+- Every Sunday: the released SBOMs are scanned again against current data,
+  no rebuild
+  - Grype for the Yocto components, OSV-Scanner for the Go modules
+  - Checked against CISA's catalogue of actively exploited CVEs (KEV)
+- A KEV match is an emergency: the run fails and opens a `security` issue,
+  so the team is notified at once
+- Other findings are the state to work down, not an alarm
+- Fixed by a new release, rolled out like any update
+
+Notes: A CVE report shows the state on build day, but vulnerabilities keep
+being found after a release is out. Under the EU Cyber Resilience Act a
+manufacturer must handle vulnerabilities for the whole support period and,
+from September 2026, report an actively exploited one within 24 hours of
+becoming aware of it. The weekly re-scan is what makes us aware. The first
+run on R1.0.1 found three actively exploited kernel CVEs: the kernel update
+is the next release. The scanners run in pinned containers on GitHub's
+runners, so it costs nothing.
+
 ### Cost from the design stage on
 
 - Cloud resources exist only while used: the build host is an ephemeral EC2
@@ -277,6 +299,8 @@ serverless instead of a server to keep running.
 ### Evidence for every release
 
 - SBOM (SPDX) and CVE report for every build
+- Weekly re-scan of the released SBOMs; a report per run, an issue for an
+  actively exploited CVE
 - Signed bundle, release manifest with SHA-256 of every file
 - Release files locked in S3 (Object Lock), GitHub release `R<x.y.z>`
 - Rollout audit log and per-device result
