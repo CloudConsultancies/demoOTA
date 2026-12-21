@@ -184,9 +184,9 @@ Notes: The scenarios are the success criteria of objective O1.
 
 ### Five images from every build
 
-![The web app on green](app-green.png){width=7cm}
-![The web app on blue](app-blue.png){width=7cm}
-![The web app on red-app-run](app-red.png){width=7cm}
+![The web app on green](app-green.png){width=8.4cm}
+![The web app on blue](app-blue.png){width=8.4cm}
+![The web app on red-app-run](app-red.png){width=8.4cm}
 
 - **green**: default image, flashed once
 - **blue**: a regular, working update
