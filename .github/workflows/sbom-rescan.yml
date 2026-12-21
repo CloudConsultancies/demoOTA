@@ -1,0 +1,65 @@
+name: SBOM re-scan
+
+# A released image against current vulnerability data, without a rebuild
+# (#119, docs/releasing.md "Re-scan of released SBOMs"): the SBOMs of green
+# and blue from the GitHub release, Grype and OSV-Scanner, and CISA's Known
+# Exploited Vulnerabilities (KEV) catalogue. Weekly for the newest release,
+# or by hand for any. All logic is in make sbom-rescan
+# (scripts/sbom-rescan.sh). No AWS: everything it reads is public.
+#
+# The run reports the release's current state. If a finding is actively
+# exploited (in KEV), it opens an issue labelled security (or comments on
+# the open one), which notifies everyone watching the repository, and
+# fails; GitHub also emails a failed scheduled run to whoever last changed
+# the cron line. Other findings never fail the run. Scheduled runs stop
+# after 60 days without activity in the repository: re-enable the workflow
+# in the Actions tab.
+on:
+  schedule:
+    # Sundays 04:17 UTC: a quiet hour, off the full hour
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release R<x.y.z>; empty: the newest release"
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: sbom-rescan
+  cancel-in-progress: false
+
+jobs:
+  rescan:
+    name: Re-scan the released SBOMs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # The KEV issue
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ inputs.release }}
+      SBOM_RESCAN_ISSUE: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Re-scan
+        run: make sbom-rescan
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-rescan
+          path: |
+            build/sbom-rescan/R*/demo-ota-rpi4-*-rescan_*.json
+            build/sbom-rescan/R*/demo-ota-rpi4-*-rescan_*.md
+            build/sbom-rescan/R*/kev.json
+            build/sbom-rescan/R*/kev-issue.md
+            build/sbom-rescan/R*/osv.json
+            build/sbom-rescan/R*/*/grype.json
+          retention-days: 90
+          if-no-files-found: warn
