@@ -418,6 +418,21 @@ release-github: ## Create the GitHub release of the tag with the files that may 
 release-tag-ruleset: ## Create the ruleset that protects R* tags from deletion and moves (repo admin, once)
 	scripts/release.sh tag-ruleset
 
+# --- Re-scan of released SBOMs (CI: SBOM re-scan workflow; docs/releasing.md)
+# A released image against current vulnerability data, without a rebuild
+# (#119): its SBOMs from the GitHub release, Grype and OSV-Scanner in
+# containers, CISA's KEV catalogue. RELEASE (R<x.y.z>, default the newest
+# release) reaches the script through the environment, as above. Fails on
+# an actively exploited (KEV) finding. Reports in build/sbom-rescan/<release>/.
+# The scanners are pinned by version and digest; bump both together.
+GRYPE_IMAGE := anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+OSV_IMAGE   := ghcr.io/google/osv-scanner:v2.8.0@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e
+export RELEASE GRYPE_IMAGE OSV_IMAGE
+
+.PHONY: sbom-rescan
+sbom-rescan: ## Re-scan RELEASE's SBOMs (default the newest release) against current CVE data and CISA KEV; fails on a KEV match
+	scripts/sbom-rescan.sh
+
 # --- Yocto image (kas) ------------------------------------------------------
 # The image is built only on the EC2 builder (scripts/build-host.sh), which sets the work,
 # download and sstate directories (the caches synced from S3). Upstream

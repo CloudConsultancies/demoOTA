@@ -94,6 +94,83 @@ gave it (`demo-ota-rpi4-<what>_<stamp>.<ext>`, see
 The red bundles are not part of a release. They exist only for the
 rollback scenarios.
 
+## Re-scan of released SBOMs
+
+A release's CVE report shows the state at build time. Vulnerabilities
+keep being found after a release is out, so the **SBOM re-scan** workflow
+checks released images against current data, without rebuilding them
+(#119). The EU Cyber Resilience Act asks a manufacturer to handle
+vulnerabilities for the whole support period and, from 11 September 2026,
+to report an actively exploited one within 24 hours of becoming aware of
+it. A regular scan is what gives that awareness. No regulation applies to
+this demo; it shows the practice.
+
+**When:** every Sunday at 04:17 UTC for the newest release, and by hand
+(Actions, "SBOM re-scan", optional release `R<x.y.z>`) for any. Locally:
+`make sbom-rescan [RELEASE=R<x.y.z>]`, with Docker. Scheduled runs stop
+after 60 days without activity in the repository; the Actions tab
+re-enables the workflow.
+
+**What a run does** (`scripts/sbom-rescan.sh`):
+
+1. It downloads green's and blue's SBOMs and the manifest from the GitHub
+   release, and checks each SBOM's SHA-256 against the manifest.
+2. The image's SPDX document only references the package documents, and
+   the CPEs (the names the NVD knows a product by) are in the recipe
+   documents. `scripts/sbom-merge.py` follows the references and writes
+   one document with the image's recipes (95), their versions and CPEs.
+   **Grype** scans it.
+3. The SBOM has no Go module versions, so **OSV-Scanner** scans the
+   agent's and the web app's `go.mod` at the release tag.
+4. It downloads CISA's **Known Exploited Vulnerabilities (KEV)**
+   catalogue, the CVEs known to be exploited in the wild.
+5. `scripts/sbom-rescan-report.py` writes a JSON report (every finding)
+   and a Markdown summary per variant: the KEV matches first, then the
+   findings by severity for the kernel, the other components and the Go
+   modules, with tables of the critical and high ones. The summaries go
+   into the job summary; the reports, the KEV catalogue and the scanners'
+   output are kept as a workflow artifact for 90 days.
+
+The scanners run in containers pinned by version and digest
+(`GRYPE_IMAGE`, `OSV_IMAGE` in the Makefile), so nothing is installed on
+the dev machine. The run needs no AWS access: everything it reads is
+public.
+
+**A KEV match is an emergency.** The run fails, with an error annotation
+per KEV CVE, and opens an issue labelled `security`, "Actively exploited
+CVEs in R<x.y.z>", with the CVEs, their fix versions and the run's link.
+Everyone watching the repository is notified. While that issue is open,
+each later run with a KEV match comments on it. GitHub also emails the
+failed scheduled run to whoever last changed the workflow's cron line.
+The fix is a new release; close the issue once its re-scan passes. Other
+findings never fail the run: they are the state to work down, not an
+alarm.
+
+**Current state only.** A run reports what the release contains now,
+with no comparison to its build-time report or an earlier run (decision
+on #119). Comparing with the build-time report doesn't separate new CVEs
+from differences between the data sources: Grype also uses the affected
+versions in the CVE records, which NVD hadn't analysed yet for many
+kernel CVEs, so for R1.0.1 it matches about 6800 kernel CVEs where the
+build-time report has about 1100.
+
+**Limits:**
+
+- Grype matches Yocto recipes by CPE and doesn't read their patches. A CVE
+  Yocto fixed with a backported patch still shows (curl, for example).
+- Kernel CVEs that the release's kernel CVE status marks as patched
+  (fixed in a stable release up to ours, from vulns.git) are left out, as
+  in the build-time report. CVEs published after that status was
+  generated count as open.
+- Go's standard library is the Go that Yocto builds with (`go-runtime`,
+  matched by Grype), not the `go` line in `go.mod`.
+- A more accurate check would re-run Yocto's own `cve-check` for a
+  released image against a fresh NVD database. That needs the builder
+  (EC2) and is not done.
+
+The first run, on R1.0.1, found three actively exploited kernel CVEs that
+the build-time report already listed as unpatched. The fix is #120.
+
 ## Retention
 
 A release is kept for **`release_retention_days`**, a variable of
@@ -144,3 +221,6 @@ card image. That is a few cents per release per month in `eu-north-1`,
 for `release_retention_days`; after that the release expires. Object Lock has
 no extra charge. A release that needs a build also pays for that build,
 like any other main build.
+
+The SBOM re-scan costs nothing: it runs on GitHub-hosted runners, which
+are free for a public repository, and reads only public data.
