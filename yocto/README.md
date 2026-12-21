@@ -405,7 +405,9 @@ traceability"), set in the distro (`demo-ota.conf`):
 The builder publishes both, and a Markdown summary of the CVE report
 ([scripts/cve-summary.py](../scripts/cve-summary.py)), with the image:
 names and folder in [infra/build/README.md](../infra/build/README.md#what-ends-up-in-s3).
-`make image-check` checks these settings.
+`make image-check` checks these settings. After a release, the SBOM
+re-scan checks its SBOMs against current data every week
+([docs/releasing.md](../docs/releasing.md#re-scan-of-released-sboms)).
 
 ### Kernel CVEs
 
