@@ -47,6 +47,10 @@ recipe through bitbake's tinfoil API and builds nothing. Checks:
 - the kernel line (#58): LINUX_VERSION fits the distro's
   PREFERRED_VERSION_linux-raspberrypi, and meta-rauc-raspberrypi's kernel
   config for RAUC (rauc.cfg: dm-verity, squashfs, ...) is in its SRC_URI
+- our kernel pin (#120): linux-raspberrypi_6.12.bbappend sets the kernel's
+  LINUX_VERSION and SRCREV_machine, the recipe uses them, and the
+  meta-raspberrypi recipe's own LINUX_VERSION is still older (else the pin
+  is no longer needed: drop the bbappend)
 - that the reference layer's update-bundle (and its development-1 key) is
   masked
 - that the layer holds no certificate or key except the CA certificate
@@ -263,6 +267,34 @@ def check_kernel(tinfoil, cfg):
     sources = (kernel.getVar("SRC_URI") or "").split()
     check("file://rauc.cfg" in sources,
           "linux-raspberrypi has meta-rauc-raspberrypi's RAUC kernel config (file://rauc.cfg)")
+
+
+KERNEL_PIN_FILE = os.path.join(LAYER, "recipes-kernel/linux/linux-raspberrypi_6.12.bbappend")
+
+
+def version_tuple(version):
+    return tuple(int(n) for n in re.findall(r"\d+", version))
+
+
+def check_kernel_pin(tinfoil):
+    """Our kernel pin (#120) is in effect and still newer than the layer's."""
+    if not os.path.isfile(KERNEL_PIN_FILE):
+        return
+    with open(KERNEL_PIN_FILE) as f:
+        pin = dict(re.findall(r'^(LINUX_VERSION|SRCREV_machine) = "([^"]+)"$', f.read(), re.M))
+    kernel = tinfoil.parse_recipe("linux-raspberrypi")
+    for var in ("LINUX_VERSION", "SRCREV_machine"):
+        check(var in pin and kernel.getVar(var) == pin[var],
+              f"linux-raspberrypi uses our kernel pin: {var} {pin.get(var, 'missing')} "
+              f"({kernel.getVar(var)})")
+    recipe = kernel.getVar("FILE")
+    with open(recipe) as f:
+        m = re.search(r'^LINUX_VERSION \??= "([^"]+)"$', f.read(), re.M)
+    upstream = m.group(1) if m else "?"
+    check(m is not None and version_tuple(upstream) < version_tuple(pin.get("LINUX_VERSION", "0")),
+          f"meta-raspberrypi's recipe is older than our kernel pin ({upstream} < "
+          f"{pin.get('LINUX_VERSION')}, {os.path.basename(recipe)}); if not, drop "
+          "linux-raspberrypi_6.12.bbappend and run make kernel-cve-status")
 
 
 def check_variant(tinfoil, image, app):
@@ -527,6 +559,7 @@ with bb.tinfoil.Tinfoil() as tinfoil:
     check_boot_disk(tinfoil, install)
     check_health(tinfoil, image, install)
     check_kernel(tinfoil, cfg)
+    check_kernel_pin(tinfoil)
     check_kernel_cve_status(tinfoil, cfg)
     check_variant(tinfoil, image, app)
 
